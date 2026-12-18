@@ -160,6 +160,7 @@ public sealed class ProducerViewModel : ObservableObject
     {
         _state = state;
         _state.ConnectionsChanged += RefreshConnectionNames;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicNamesAsync(); };
         AddHeaderCommand = new RelayCommand(() => Headers.Add(new HeaderEntryViewModel()));
         RemoveHeaderCommand = new RelayCommand<HeaderEntryViewModel>(h => { if (h is not null) Headers.Remove(h); });
         SendCommand = new AsyncRelayCommand(SendAsync,

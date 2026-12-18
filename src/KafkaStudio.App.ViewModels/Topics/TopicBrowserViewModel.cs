@@ -601,6 +601,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
     {
         _state = state;
         _state.ConnectionsChanged += RefreshConnectionNames;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicsAsync(); };
         Actions = new MessageActions(state, () => SelectedConnection, s => StatusMessage = s);
         InitDeleteCommands();
 
@@ -904,6 +905,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
         try
         {
             await gateway.CreateTopicAsync(name, NewTopicPartitions, (short)NewTopicReplicationFactor).ConfigureAwait(true);
+            _state.RaiseTopicsChanged(SelectedConnection);
             StatusMessage = $"Created topic '{name}'.";
             NewTopicName = "";
             IsCreateTopicOpen = false;

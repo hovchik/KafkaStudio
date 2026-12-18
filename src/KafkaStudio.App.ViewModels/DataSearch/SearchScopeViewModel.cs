@@ -47,6 +47,7 @@ public sealed class SearchScopeViewModel : ObservableObject
         _selectedRangeKind = RangeKinds[0];
         _state.ConnectionsChanged += RefreshConnectionNames;
         _state.SavedTopicSetsChanged += ReloadTopicSets;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicsAsync(); };
         RefreshTopicsCommand = new AsyncRelayCommand(RefreshTopicsAsync, () => SelectedConnection is not null, allowConcurrentExecutions: true);
         ClearTopicSetCommand = new RelayCommand(() => SelectedTopicSet = null);
         ReloadTopicSets();

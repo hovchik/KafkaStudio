@@ -57,6 +57,7 @@ public sealed partial class ContractCheckViewModel : ObservableObject
         SaveSchemaCommand = new AsyncRelayCommand(SaveSchemaAsync, () => !string.IsNullOrWhiteSpace(SchemaText));
         ToScriptCommand = new RelayCommand(ToScript, () => CanScan() && SchemaError is null && !string.IsNullOrWhiteSpace(SchemaText));
         _state.ConnectionsChanged += RefreshConnections;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = LoadTopicsAsync(); };
         RefreshConnections();
     }
 

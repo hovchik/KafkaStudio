@@ -152,6 +152,7 @@ public sealed class ConsumerViewModel : ObservableObject
     {
         _state = state;
         _state.ConnectionsChanged += RefreshConnectionNames;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicNamesAsync(); };
         StartCommand = new RelayCommand(Start, () => !IsWatching && SelectedConnection is not null && !string.IsNullOrWhiteSpace(Topic));
         StopCommand = new RelayCommand(Stop, () => IsWatching);
         ClearCommand = new RelayCommand(Clear);

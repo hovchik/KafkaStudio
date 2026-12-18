@@ -195,6 +195,7 @@ public sealed class ClusterAdminViewModel : ObservableObject
         LoadConnectorsCommand = new AsyncRelayCommand(LoadConnectorsAsync, () => SelectedConnection is not null);
         ToggleRatesCommand = new RelayCommand(ToggleRates, () => SelectedConnection is not null);
         _state.ConnectionsChanged += RefreshConnectionNames;
+        _state.TopicsChanged += c => { if (c == SelectedConnection) _ = LoadTopicsAsync(); };
         RefreshConnectionNames();
     }
 
@@ -308,7 +309,7 @@ public sealed class ClusterAdminViewModel : ObservableObject
             await gateway.DeleteTopicAsync(topic).ConfigureAwait(true);
             Status = $"Deleted topic '{topic}'.";
             SelectedTopic = null;
-            await LoadTopicsAsync().ConfigureAwait(true);
+            _state.RaiseTopicsChanged(SelectedConnection!);
         };
         ConfirmCommand.RaiseCanExecuteChanged();
     }
