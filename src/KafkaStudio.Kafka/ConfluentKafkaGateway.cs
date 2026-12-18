@@ -493,6 +493,14 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
             {
                 new TopicSpecification { Name = topic, NumPartitions = partitions, ReplicationFactor = replicationFactor }
             }).WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            // Broker metadata lags the controller, so wait (bounded) until a reload of the topic list will see it.
+            for (var i = 0; i < 20; i++)
+            {
+                var md = await Task.Run(() => RequireAdmin().GetMetadata(topic, MetadataTimeout), cancellationToken).ConfigureAwait(false);
+                if (md.Topics.Any(t => t.Topic == topic && !t.Error.IsError)) break;
+                await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (CreateTopicsException ex)
         {

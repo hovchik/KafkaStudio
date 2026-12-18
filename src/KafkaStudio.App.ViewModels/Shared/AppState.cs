@@ -139,6 +139,11 @@ public sealed class AppState : IAsyncDisposable
 
     public void RaiseSavedTopicSetsChanged() => PostToUi(() => SavedTopicSetsChanged?.Invoke());
 
+    /// <summary>Raised when a screen created or deleted a topic on a connection, so every topic list for it reloads.</summary>
+    public event Action<string>? TopicsChanged;
+
+    public void RaiseTopicsChanged(string connection) => PostToUi(() => TopicsChanged?.Invoke(connection));
+
     private void RaiseConnectionsChanged() => PostToUi(() => ConnectionsChanged?.Invoke());
 
     private void PersistProfiles()
