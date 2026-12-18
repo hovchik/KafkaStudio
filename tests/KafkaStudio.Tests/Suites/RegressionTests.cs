@@ -362,6 +362,19 @@ public static class RegressionTests
             Assert.Equal(10L, vm.Topics[0].TotalMessageCount ?? -1);
         });
 
+        runner.Add("Regression: view models", "creating a topic in Topics reloads the Producer's topic list", async () =>
+        {
+            var state = new AppState();
+            state.AddDemoConnection("local");
+            var producer = new ProducerViewModel(state) { SelectedConnection = "local" };
+            var topics = new TopicBrowserViewModel(state) { SelectedConnection = "local" };
+
+            topics.NewTopicName = "fresh-topic";
+            await topics.CreateTopicCommand.ExecuteAsync();
+
+            await WaitUntil(() => producer.TopicNames.Contains("fresh-topic"));
+        });
+
         runner.Add("Regression: view models", "switching connection clears the previous cluster's messages", async () =>
         {
             var state = new AppState();
