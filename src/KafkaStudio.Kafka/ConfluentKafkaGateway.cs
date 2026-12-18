@@ -492,7 +492,7 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
             await RequireAdmin().CreateTopicsAsync(new[]
             {
                 new TopicSpecification { Name = topic, NumPartitions = partitions, ReplicationFactor = replicationFactor }
-            }, new CreateTopicsOptions { OperationTimeout = MetadataTimeout }) // broker replies once the topic exists, so a reload right after sees it
+            }, new CreateTopicsOptions { OperationTimeout = MetadataTimeout }) // broker replies once the controller has created it
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (CreateTopicsException ex)
@@ -503,6 +503,20 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
         catch (KafkaException ex)
         {
             throw WrapTransportError(ex);
+        }
+
+        // Other brokers can still list topics without it for a few seconds; wait so a reload right after sees it.
+        // Best effort: the topic exists, so a slow or failed check must never be reported as a failed create.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                var md = await Task.Run(() => RequireAdmin().GetMetadata(topic, TimeSpan.FromSeconds(2)), cancellationToken).ConfigureAwait(false);
+                if (md.Topics.Any(t => t.Topic == topic && !t.Error.IsError)) return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* keep trying until the deadline */ }
+            await Task.Delay(250, cancellationToken).ConfigureAwait(false);
         }
     }
 
