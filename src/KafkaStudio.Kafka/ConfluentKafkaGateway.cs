@@ -556,6 +556,10 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
         {
             throw WrapTransportError(new KafkaException(ex.Error, ex));
         }
+        catch (ProduceException<byte[]?, byte[]?> ex) when (ex.Error.Code is ErrorCode.MsgSizeTooLarge or ErrorCode.RecordListTooLarge or ErrorCode.InvalidRecord)
+        {
+            throw new MessageRejectedException(ex.Error.Reason, ex);
+        }
 
         return new ProduceReceipt
         {

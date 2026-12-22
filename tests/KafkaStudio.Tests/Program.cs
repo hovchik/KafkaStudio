@@ -29,6 +29,7 @@ KeyChainTests.Register(runner);
 ShellTests.Register(runner);
 CompetitorGapTests.Register(runner);
 MustFixTests.Register(runner);
+ShouldFixTests.Register(runner);
 
 var exitCode = await runner.RunAllAsync();
 try { Directory.Delete(dataDir, recursive: true); } catch { /* best effort */ }

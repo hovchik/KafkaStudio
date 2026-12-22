@@ -53,15 +53,6 @@ public sealed class AutomationScheduler : IAsyncDisposable
 
     public void Unregister(string id) => _jobs.TryRemove(id, out _);
 
-    /// <summary>Enables/disables a job. Re-enabling recomputes its next run from now, so a job that was
-    /// disabled for a while doesn't immediately fire for the slot it missed.</summary>
-    public void SetEnabled(string id, bool enabled)
-    {
-        if (!_jobs.TryGetValue(id, out var job)) return;
-        job.Enabled = enabled;
-        if (enabled && job.Block.Schedule?.Kind != ScheduleKind.RunOnce) ComputeNextRun(job);
-    }
-
     /// <summary>Runs a job immediately, outside of its normal schedule (e.g. a UI "Run now" button).
     /// Throws <see cref="InvalidOperationException"/> if that job is already running.</summary>
     public Task RunNowAsync(string id, CancellationToken cancellationToken = default)
@@ -104,7 +95,7 @@ public sealed class AutomationScheduler : IAsyncDisposable
                 var now = _clock.UtcNow;
                 foreach (var job in _jobs.Values)
                 {
-                    if (job.Enabled && job.NextRunAt is { } next && next <= now && job.TryBeginRun())
+                    if (job.NextRunAt is { } next && next <= now && job.TryBeginRun())
                     {
                         _ = Track(RunJobAsync(job, cancellationToken, manual: false)); // don't let one slow job stall the tick
                     }

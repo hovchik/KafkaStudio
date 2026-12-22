@@ -120,7 +120,8 @@ public sealed class MessageActions
 
         try
         {
-            await File.WriteAllTextAsync(path, content).ConfigureAwait(true);
+            // Excel reads a CSV without a byte order mark in the system code page and garbles non-English text.
+            await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: extension.TrimStart('.') == "csv")).ConfigureAwait(true);
             _status($"Saved {what} to {Path.GetFileName(path)}.");
         }
         catch (Exception ex)

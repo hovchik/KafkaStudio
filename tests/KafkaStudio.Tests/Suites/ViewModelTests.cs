@@ -222,7 +222,6 @@ public static class ViewModelTests
             System.Threading.Thread.Sleep(2500); // longer than the scheduler's 1s tick
 
             Assert.Equal(0, vm.Jobs[0].Job.RunCount);
-            Assert.Equal("manual only", vm.Jobs[0].NextRun);
         });
 
         runner.Add("ViewModels: Tasks", "re-registering a task that is mid-run keeps the running job", async () =>

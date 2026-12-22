@@ -28,4 +28,14 @@ public static class CollectionSync
             else target.Insert(i, desired[i]);
         }
     }
+
+    /// <summary>Updates a screen's connection list and returns the selection it should have now:
+    /// <paramref name="selected"/> while it still exists, else the only connection (or, with
+    /// <paramref name="pickFirst"/>, the first one), else null.</summary>
+    public static string? SyncConnections(ObservableCollection<string> names, AppState state, string? selected, bool pickFirst = false)
+    {
+        SyncSorted(names, state.Connections.Keys);
+        if (selected is not null && names.Contains(selected)) return selected;
+        return names.Count == 1 || pickFirst ? names.FirstOrDefault() : null;
+    }
 }

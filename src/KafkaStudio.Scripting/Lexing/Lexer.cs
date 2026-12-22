@@ -106,9 +106,15 @@ public static partial class Lexer
                     }
                     if (ch == '#' && closed)
                     {
-                        // A trailing comment after the closing '|' - skip to the end of the line.
-                        while (i < n && source[i] != '\n') i++;
-                        break;
+                        // A trailing comment after the closing '|' - skip to the end of the line. With another
+                        // '|' further on, the '#' is the start of a cell ("| #42 |").
+                        var eol = source.IndexOf('\n', i);
+                        if (eol < 0) eol = n;
+                        if (source.IndexOf('|', i, eol - i) < 0)
+                        {
+                            i = eol;
+                            break;
+                        }
                     }
                     if (ch != '\r') cell.Append(ch);
                     closed = closed && char.IsWhiteSpace(ch);

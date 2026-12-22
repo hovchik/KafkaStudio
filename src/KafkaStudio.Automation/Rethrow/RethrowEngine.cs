@@ -8,7 +8,7 @@ namespace KafkaStudio.Automation.Rethrow;
 /// and relay every matching message to the destination topic.
 ///
 /// Delivery is at-least-once: a message's offset is committed only after it has been produced to the
-/// destination (or deliberately skipped by the filters), so a crash or broker error mid-relay re-delivers
+/// destination (or deliberately skipped by the filters, or refused for good by the destination), so a crash or broker error mid-relay re-delivers
 /// it instead of silently dropping it. A standing relay is also resilient: if the subscription itself
 /// fails (broker restart, network blip), the engine reports it via <see cref="RelayFailed"/> and
 /// resubscribes with exponential backoff instead of stopping for good.</summary>
@@ -162,7 +162,7 @@ public sealed class RethrowEngine
             RawHeaders = ProduceRequest.RelayHeaders(message, rule.ExtraHeaders)
         };
 
-        // Produce failures (destination down, auth, too large) are retried right here, with backoff,
+        // Produce failures (destination down, auth) are retried right here, with backoff,
         // while the source subscription stays alive at this message's position. Tearing the
         // subscription down instead would lose the message when nothing has been committed yet (a
         // resubscribe starts at the tail) and would skip whatever arrived during the backoff.
@@ -178,6 +178,14 @@ public sealed class RethrowEngine
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (MessageRejectedException ex)
+            {
+                // Retrying can't help, and one bad message must not hold up everything behind it.
+                RelayFailed?.Invoke(rule, new InvalidOperationException(
+                    $"message at {message.Topic} partition {message.Partition}, offset {message.Offset} was not relayed: '{rule.DestinationTopic}' refused it: {ex.Message}", ex));
+                await source.AcknowledgeAsync(message, cancellationToken).ConfigureAwait(false);
+                return;
             }
             catch (Exception ex)
             {

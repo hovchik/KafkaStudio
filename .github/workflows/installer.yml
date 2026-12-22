@@ -9,6 +9,8 @@ on:
     paths:
       - 'installer/**'
       - 'src/**'
+      - 'tests/**'
+      - 'samples/**'
       - '.github/workflows/installer.yml'
   workflow_dispatch:
 
@@ -21,6 +23,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Tests
+        run: dotnet run --project tests/KafkaStudio.Tests
+
+      - name: Kafka client tests
+        run: dotnet run --project tests/KafkaStudio.Kafka.Tests
 
       - name: Install Inno Setup
         shell: pwsh

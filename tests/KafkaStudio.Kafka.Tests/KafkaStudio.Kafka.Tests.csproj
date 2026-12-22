@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Separate from KafkaStudio.Tests, which has no NuGet packages: this one needs Confluent.Kafka. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KafkaStudio.Kafka\KafkaStudio.Kafka.csproj" />
+    <Compile Include="..\KafkaStudio.Tests\Harness\Assert.cs" Link="Harness\Assert.cs" />
+    <Compile Include="..\KafkaStudio.Tests\Harness\TestRunner.cs" Link="Harness\TestRunner.cs" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

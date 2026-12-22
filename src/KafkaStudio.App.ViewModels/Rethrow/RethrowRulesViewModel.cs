@@ -178,14 +178,8 @@ public sealed class RethrowRulesViewModel : ObservableObject
 
     private void RefreshConnectionNames()
     {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (NewSourceConnection is not null && !ConnectionNames.Contains(NewSourceConnection)) NewSourceConnection = null;
-        if (NewDestinationConnection is not null && !ConnectionNames.Contains(NewDestinationConnection)) NewDestinationConnection = null;
-        if (ConnectionNames.Count == 1)
-        {
-            NewSourceConnection ??= ConnectionNames[0];
-            NewDestinationConnection ??= ConnectionNames[0];
-        }
+        NewSourceConnection = CollectionSync.SyncConnections(ConnectionNames, _state, NewSourceConnection);
+        NewDestinationConnection = CollectionSync.SyncConnections(ConnectionNames, _state, NewDestinationConnection);
     }
 
     private void Persist()

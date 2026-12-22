@@ -1,7 +1,7 @@
-using KafkaStudio.Automation.Loading;
 using KafkaStudio.Core.Abstractions;
 using KafkaStudio.Core.Testing;
 using KafkaStudio.Scripting.Ast;
+using KafkaStudio.Scripting.Parsing;
 using KafkaStudio.Scripting.Runtime;
 using KafkaStudio.Tests.Harness;
 
@@ -22,11 +22,11 @@ public static class SampleScriptsTests
     {
         runner.Add("Samples", "every .kafscript file under /samples parses without error", () =>
         {
-            var loaded = ScriptLibrary.LoadDirectory(SamplesDirectory);
-            Assert.True(loaded.Count >= 4, $"expected at least 4 sample scripts, found {loaded.Count} in {SamplesDirectory}");
-            foreach (var script in loaded)
+            var files = Directory.GetFiles(SamplesDirectory, "*.kafscript", SearchOption.AllDirectories);
+            Assert.True(files.Length >= 4, $"expected at least 4 sample scripts, found {files.Length} in {SamplesDirectory}");
+            foreach (var file in files)
             {
-                Assert.True(script.Document.Blocks.Count > 0, $"{script.FilePath} parsed with zero blocks");
+                Assert.True(Load(file).Blocks.Count > 0, $"{file} parsed with zero blocks");
             }
         });
 
@@ -56,26 +56,28 @@ public static class SampleScriptsTests
 
         runner.Add("Samples", "scheduled-task.kafscript defines a schedulable Task block and no producer", () =>
         {
-            var script = ScriptLibrary.LoadFile(Path.Combine(SamplesDirectory, "scheduled-task.kafscript"));
-            Assert.Equal(1, script.Document.Blocks.Count);
-            Assert.True(script.Document.Blocks.All(b => b.Kind == BlockKind.Task));
-            Assert.NotNull(script.Document.Blocks[0].Schedule);
+            var script = Load("scheduled-task.kafscript");
+            Assert.Equal(1, script.Blocks.Count);
+            Assert.True(script.Blocks.All(b => b.Kind == BlockKind.Task));
+            Assert.NotNull(script.Blocks[0].Schedule);
         });
 
         runner.Add("Samples", "cross-topic-timing-check.kafscript parses with a watch + expect pair", () =>
         {
-            var script = ScriptLibrary.LoadFile(Path.Combine(SamplesDirectory, "cross-topic-timing-check.kafscript"));
-            var steps = script.Document.Blocks[0].Steps;
+            var script = Load("cross-topic-timing-check.kafscript");
+            var steps = script.Blocks[0].Steps;
             Assert.True(steps.Any(s => s.Action is WatchTopicAction), "expected a watch step");
             Assert.True(steps.Any(s => s.Action is AwaitMessageAction { IsAssertion: true }), "expected an assertion-style await step");
         });
     }
 
+    private static ScriptDocument Load(string file) => Parser.Parse(File.ReadAllText(Path.Combine(SamplesDirectory, file)));
+
     private static async Task<ScriptRunResult> RunFirstScenarioAsync(string fileName)
     {
-        var script = ScriptLibrary.LoadFile(Path.Combine(SamplesDirectory, fileName));
+        var script = Load(fileName);
         var broker = new InMemoryKafkaBroker();
         var connections = new Dictionary<string, IKafkaGateway> { ["local"] = TestKafka.NewGateway(broker) };
-        return await new ScriptRunner(connections).RunAsync(script.Document.Blocks[0]);
+        return await new ScriptRunner(connections).RunAsync(script.Blocks[0]);
     }
 }

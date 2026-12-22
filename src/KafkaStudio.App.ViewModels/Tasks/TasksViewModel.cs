@@ -46,20 +46,10 @@ public sealed class TaskRowViewModel : ObservableObject
     private bool _isRunning;
     public bool IsRunning { get => _isRunning; set => SetProperty(ref _isRunning, value); }
 
-    private bool _isEnabled = true;
-    public bool IsEnabled { get => _isEnabled; set => SetProperty(ref _isEnabled, value); }
-
-    private string _nextRun = "";
-    public string NextRun { get => _nextRun; set => SetProperty(ref _nextRun, value); }
-
     private string _lastRun = "";
     public string LastRun { get => _lastRun; set => SetProperty(ref _lastRun, value); }
 
-    public void RefreshTimes()
-    {
-        NextRun = "manual only";
-        LastRun = Job.LastRunAt is { } last ? $"last {Format(last)}" : "";
-    }
+    public void RefreshLastRun() => LastRun = Job.LastRunAt is { } last ? $"last {Format(last)}" : "";
 
     private static string Format(DateTimeOffset when)
     {
@@ -79,13 +69,13 @@ public sealed class RunHistoryRow
 
 /// <summary>Register KafScript Task blocks with the <see cref="AutomationScheduler"/> and watch them
 /// run - the "automation" half of the app, as distinct from the Script Editor's on-demand runs.
-/// Registered tasks (and whether they're paused) are saved and re-registered on the next start.</summary>
+/// Registered tasks are saved and re-registered on the next start.</summary>
 public sealed class TasksViewModel : ObservableObject
 {
     private const string StoreFile = "tasks.json";
     private const int MaxHistoryRows = 200;
 
-    private sealed record PersistedTask(string Source, bool Enabled);
+    private sealed record PersistedTask(string Source);
 
     private readonly AppState _state;
 
@@ -118,13 +108,10 @@ public sealed class TasksViewModel : ObservableObject
     public RelayCommand RegisterTaskCommand { get; }
     public AsyncRelayCommand<TaskRowViewModel> RunNowCommand { get; }
     public RelayCommand<TaskRowViewModel> RemoveCommand { get; }
-    public RelayCommand<TaskRowViewModel> ToggleEnabledCommand { get; }
     public RelayCommand<TaskRowViewModel> EditCommand { get; }
     public RelayCommand ToggleHelpCommand { get; }
     public RelayCommand ClearHistoryCommand { get; }
     public RelayCommand<HelpTopicViewModel> InsertExampleCommand { get; }
-
-    private readonly Timer _clockTimer;
 
     public TasksViewModel(AppState state)
     {
@@ -138,7 +125,6 @@ public sealed class TasksViewModel : ObservableObject
         RegisterTaskCommand = new RelayCommand(RegisterTask);
         RunNowCommand = new AsyncRelayCommand<TaskRowViewModel>(RunNowAsync, row => row is { IsRunning: false }, allowConcurrentExecutions: true);
         RemoveCommand = new RelayCommand<TaskRowViewModel>(Remove);
-        ToggleEnabledCommand = new RelayCommand<TaskRowViewModel>(ToggleEnabled);
         EditCommand = new RelayCommand<TaskRowViewModel>(row => { if (row is not null) NewTaskSource = row.Source; });
         ToggleHelpCommand = new RelayCommand(() => IsHelpVisible = !IsHelpVisible);
         ClearHistoryCommand = new RelayCommand(History.Clear);
@@ -146,10 +132,6 @@ public sealed class TasksViewModel : ObservableObject
 
         LoadPersistedTasks();
         ValidateSource();
-
-        // "next 10:32:05" labels go stale as time passes; refresh them every few seconds.
-        _clockTimer = new Timer(_ => _state.PostToUi(() => { foreach (var row in Jobs) row.RefreshTimes(); }),
-            null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
     }
 
     private void InsertExample(HelpTopicViewModel? topic)
@@ -223,7 +205,7 @@ public sealed class TasksViewModel : ObservableObject
                 continue;
             }
             if (existing is not null) Remove(existing, persist: false);
-            AddJob(block, source, enabled: true);
+            AddJob(block, source);
             added++;
         }
 
@@ -234,16 +216,12 @@ public sealed class TasksViewModel : ObservableObject
                         (running.Count > 0 ? $" Skipped {string.Join(", ", running.Select(n => $"'{n}'"))}: still running - wait for it to finish before replacing it." : "");
     }
 
-    private TaskRowViewModel AddJob(ScriptBlock block, string source, bool enabled)
+    private void AddJob(ScriptBlock block, string source)
     {
         var id = $"{block.Name}-{Guid.NewGuid():N}";
         // The live connections dictionary: a job picks up connections added after registration.
         var job = _state.Scheduler.Register(id, block, _state.Connections);
-        var row = new TaskRowViewModel { Id = id, Job = job, Source = source, IsEnabled = enabled };
-        if (!enabled) _state.Scheduler.SetEnabled(id, false);
-        row.RefreshTimes();
-        Jobs.Add(row);
-        return row;
+        Jobs.Add(new TaskRowViewModel { Id = id, Job = job, Source = source });
     }
 
     private void LoadPersistedTasks()
@@ -253,12 +231,7 @@ public sealed class TasksViewModel : ObservableObject
             try
             {
                 var document = Parser.Parse(task.Source);
-                foreach (var block in document.Blocks)
-                {
-                    // Don't re-fire "run once" tasks on every app start - they already ran.
-                    var enabled = task.Enabled && block.Schedule?.Kind != ScheduleKind.RunOnce;
-                    AddJob(block, task.Source, enabled);
-                }
+                foreach (var block in document.Blocks) AddJob(block, task.Source);
             }
             catch (Exception)
             {
@@ -269,7 +242,7 @@ public sealed class TasksViewModel : ObservableObject
 
     private void Persist()
     {
-        var error = JsonFileStore.TrySave(StoreFile, Jobs.Select(j => new PersistedTask(j.Source, j.IsEnabled)).ToList());
+        var error = JsonFileStore.TrySave(StoreFile, Jobs.Select(j => new PersistedTask(j.Source)).ToList());
         if (error is not null) StatusMessage = error;
     }
 
@@ -284,15 +257,6 @@ public sealed class TasksViewModel : ObservableObject
         {
             StatusMessage = ex.Message;
         }
-    }
-
-    private void ToggleEnabled(TaskRowViewModel? row)
-    {
-        if (row is null) return;
-        row.IsEnabled = !row.IsEnabled;
-        _state.Scheduler.SetEnabled(row.Id, row.IsEnabled);
-        row.RefreshTimes();
-        Persist();
     }
 
     private void Remove(TaskRowViewModel? row) => Remove(row, persist: true);
@@ -311,13 +275,12 @@ public sealed class TasksViewModel : ObservableObject
         if (row is null) return;
         row.IsRunning = true;
         row.LastResult = "running...";
-        row.RefreshTimes();
+        row.RefreshLastRun();
         RunNowCommand.RaiseCanExecuteChanged();
     }
 
     private void OnRunCompleted(ScheduledJob job, ScriptRunResult result)
     {
-        _state.RunHistory.Add(job.Id, DateTimeOffset.Now, result);
         AddHistory(job.Block.Name, result.Success, result.Success
             ? $"passed in {result.Duration.TotalMilliseconds:0} ms"
             : result.Cancelled ? "cancelled" : result.FailureMessage ?? "failed");
@@ -331,7 +294,7 @@ public sealed class TasksViewModel : ObservableObject
             : result.Cancelled ? "cancelled" : $"FAILED: {result.FailureMessage}";
         row.RunCount = job.RunCount;
         if (!result.Success && !result.Cancelled) row.FailCount++;
-        row.RefreshTimes();
+        row.RefreshLastRun();
         RunNowCommand.RaiseCanExecuteChanged();
     }
 
@@ -345,7 +308,7 @@ public sealed class TasksViewModel : ObservableObject
         row.LastResult = $"ERROR: {ex.Message}";
         row.RunCount = job.RunCount;
         row.FailCount++;
-        row.RefreshTimes();
+        row.RefreshLastRun();
         RunNowCommand.RaiseCanExecuteChanged();
     }
 

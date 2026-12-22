@@ -181,8 +181,6 @@ public sealed class InMemoryKafkaBroker
     public int GetLeader(int partition) => partition % BrokerCount;
 
     /// <summary>The earliest and next-to-be-written offset of partition 0.</summary>
-    public (long earliest, long latest) GetOffsets(string topic) => GetOffsets(topic, 0);
-
     public (long earliest, long latest) GetOffsets(string topic, int partition)
     {
         var log = GetOrCreate(topic);

@@ -339,8 +339,6 @@ public sealed class ScriptEditorViewModel : ObservableObject
                 var insertAt = StepResults.IndexOf(header) + 1;
                 foreach (var step in result.Steps) StepResults.Insert(insertAt++, ToRow(step, sourceLines));
 
-                _state.RunHistory.Add(block.Name, DateTimeOffset.Now, result);
-
                 if (result.Cancelled) cancelled = true;
                 else if (result.Success) passed++;
                 else failed++;

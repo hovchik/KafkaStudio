@@ -273,15 +273,19 @@ public sealed class ConsumerGroupsViewModel : ObservableObject
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                _state.PostToUi(() => { StatusMessage = $"Lag tracking stopped: {ex.Message}"; TrackLag = false; });
+                _state.PostToUi(() =>
+                {
+                    if (cts.IsCancellationRequested) return;
+                    StatusMessage = $"Lag tracking stopped: {ex.Message}";
+                    TrackLag = false;
+                });
             }
         });
     }
 
     private void StopTracking()
     {
-        _trackCts?.Cancel();
-        _trackCts?.Dispose();
+        _trackCts?.Cancel(); // not disposed: the loop still uses its token
         _trackCts = null;
     }
 
@@ -339,12 +343,8 @@ public sealed class ConsumerGroupsViewModel : ObservableObject
 
     // ------------------------------------------------------------------ loading ----
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection)) SelectedConnection = null;
-        if (SelectedConnection is null && ConnectionNames.Count == 1) SelectedConnection = ConnectionNames[0];
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection);
 
     private void ApplyGroupFilter()
     {

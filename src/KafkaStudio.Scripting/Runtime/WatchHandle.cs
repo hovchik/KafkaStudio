@@ -23,12 +23,16 @@ internal sealed class WatchHandle : IAsyncDisposable
     /// <summary>Upper bound on waiting for readiness, so a gateway that never signals can't hang a script.</summary>
     public static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>Upper bound on buffered messages, both unread and skipped.</summary>
+    private const int Capacity = 10_000;
+
     private readonly Channel<KafkaMessage> _channel;
     private readonly CancellationTokenSource _cts;
     private readonly Task _pumpTask;
     private int _disposed;
 
-    public ChannelReader<KafkaMessage> Reader => _channel.Reader;
+    // Messages earlier steps read but didn't match, oldest first: a later step may be waiting for them.
+    private readonly List<KafkaMessage> _skipped = new();
 
     private WatchHandle(Channel<KafkaMessage> channel, CancellationTokenSource cts, Task pumpTask)
     {
@@ -43,7 +47,7 @@ internal sealed class WatchHandle : IAsyncDisposable
         // Bounded: a watch on a busy topic followed by a long 'wait for' must not buffer every message
         // in memory. The gateway applies back-pressure when the channel is full.
         var channel = Channel.CreateBounded<KafkaMessage>(
-            new BoundedChannelOptions(10_000) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
+            new BoundedChannelOptions(Capacity) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var readyOptions = options with
@@ -84,6 +88,52 @@ internal sealed class WatchHandle : IAsyncDisposable
         }
 
         return handle;
+    }
+
+    /// <summary>Goes through the messages earlier steps skipped and then new ones, until
+    /// <paramref name="window"/> elapses, the subscription ends, or <paramref name="onMatch"/> returns
+    /// false. A matching message is used up; the others stay for later steps. Returns how many messages
+    /// were inspected.</summary>
+    public async Task<int> ReadAsync(TimeSpan window, Func<KafkaMessage, bool> matches, Func<KafkaMessage, bool> onMatch, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(window);
+
+        var inspected = 0;
+        for (var i = 0; i < _skipped.Count;)
+        {
+            ct.ThrowIfCancellationRequested();
+            inspected++;
+            var message = _skipped[i];
+            if (!matches(message))
+            {
+                i++;
+                continue;
+            }
+            _skipped.RemoveAt(i);
+            if (!onMatch(message)) return inspected;
+        }
+
+        try
+        {
+            await foreach (var message in _channel.Reader.ReadAllAsync(timeoutCts.Token).ConfigureAwait(false))
+            {
+                inspected++;
+                if (matches(message))
+                {
+                    if (!onMatch(message)) return inspected;
+                    continue;
+                }
+                // shortcut: only the newest 10,000 skipped messages are kept, raise Capacity if scripts need more
+                if (_skipped.Count == Capacity) _skipped.RemoveAt(0);
+                _skipped.Add(message);
+            }
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // window over
+        }
+        return inspected;
     }
 
     private static async Task PumpAsync(

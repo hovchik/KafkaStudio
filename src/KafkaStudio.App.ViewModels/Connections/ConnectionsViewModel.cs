@@ -146,13 +146,32 @@ public sealed class ConnectionsViewModel : ObservableObject
 
     public AsyncRelayCommand AddConnectionCommand { get; }
     public AsyncRelayCommand AddDemoConnectionCommand { get; }
-    public AsyncRelayCommand<ConnectionRowViewModel> RemoveConnectionCommand { get; }
+    /// <summary>Asks first: the removed settings and password can't be brought back.</summary>
+    public RelayCommand<ConnectionRowViewModel> RemoveConnectionCommand { get; }
+    public AsyncRelayCommand ConfirmRemoveCommand { get; }
+    public RelayCommand CancelRemoveCommand { get; }
     public AsyncRelayCommand<ConnectionRowViewModel> TestConnectionCommand { get; }
     public AsyncRelayCommand<ConnectionRowViewModel> ReconnectCommand { get; }
     public RelayCommand<ConnectionRowViewModel> EditConnectionCommand { get; }
     public RelayCommand ResetFormCommand { get; }
     public AsyncRelayCommand ExportConnectionsCommand { get; }
     public AsyncRelayCommand ImportConnectionsCommand { get; }
+
+    private string? _pendingRemove;
+    /// <summary>Name of the connection waiting for a confirmed removal.</summary>
+    private string? PendingRemove
+    {
+        get => _pendingRemove;
+        set
+        {
+            _pendingRemove = value;
+            OnPropertyChanged(nameof(HasPendingRemove));
+            OnPropertyChanged(nameof(RemoveConfirmText));
+        }
+    }
+
+    public bool HasPendingRemove => _pendingRemove is not null;
+    public string? RemoveConfirmText => _pendingRemove is null ? null : $"Remove connection '{_pendingRemove}'? Its settings and saved password are deleted.";
 
     private bool _exportIncludesPasswords;
     /// <summary>When set, SASL passwords are written to the export file in plain text.</summary>
@@ -166,7 +185,9 @@ public sealed class ConnectionsViewModel : ObservableObject
         AddConnectionCommand = new AsyncRelayCommand(AddConnectionAsync,
             () => !string.IsNullOrWhiteSpace(NewConnectionName) && !string.IsNullOrWhiteSpace(NewBootstrapServers));
         AddDemoConnectionCommand = new AsyncRelayCommand(AddDemoConnectionAsync, () => !string.IsNullOrWhiteSpace(NewConnectionName));
-        RemoveConnectionCommand = new AsyncRelayCommand<ConnectionRowViewModel>(RemoveConnectionAsync, allowConcurrentExecutions: true);
+        RemoveConnectionCommand = new RelayCommand<ConnectionRowViewModel>(row => PendingRemove = row?.Name);
+        ConfirmRemoveCommand = new AsyncRelayCommand(ConfirmRemoveAsync);
+        CancelRemoveCommand = new RelayCommand(() => PendingRemove = null);
         TestConnectionCommand = new AsyncRelayCommand<ConnectionRowViewModel>(TestConnectionAsync, allowConcurrentExecutions: true);
         ReconnectCommand = new AsyncRelayCommand<ConnectionRowViewModel>(ReconnectAsync, allowConcurrentExecutions: true);
         EditConnectionCommand = new RelayCommand<ConnectionRowViewModel>(LoadIntoForm);
@@ -299,11 +320,12 @@ public sealed class ConnectionsViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    private async Task RemoveConnectionAsync(ConnectionRowViewModel? row)
+    private async Task ConfirmRemoveAsync()
     {
-        if (row is null) return;
-        await _state.RemoveConnectionAsync(row.Name).ConfigureAwait(true);
-        StatusMessage = $"Removed '{row.Name}'.";
+        if (PendingRemove is not { } name) return;
+        PendingRemove = null;
+        await _state.RemoveConnectionAsync(name).ConfigureAwait(true);
+        StatusMessage = $"Removed '{name}'.";
     }
 
     private async Task ReconnectAsync(ConnectionRowViewModel? row)

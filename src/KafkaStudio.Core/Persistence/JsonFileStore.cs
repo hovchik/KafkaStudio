@@ -101,7 +101,11 @@ public static class JsonFileStore
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
-            File.WriteAllText(temp, json);
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(json));
+                stream.Flush(flushToDisk: true); // else a power cut after the move can leave an empty file
+            }
             File.Move(temp, path, overwrite: true);
         }
     }

@@ -48,7 +48,7 @@ public sealed record SchemaVersionRow(string Subject, int Version);
 public sealed class ClusterAdminViewModel : ObservableObject
 {
     private readonly AppState _state;
-    private readonly TopicRateSampler _sampler = new();
+    private readonly TopicListLoader _topics;
     private CancellationTokenSource? _rateCts;
     private List<AclEntry> _allAcls = new();
     private Func<Task>? _pending;
@@ -82,7 +82,7 @@ public sealed class ClusterAdminViewModel : ObservableObject
             CancelPending();
             Status = null;
             RaiseCommandStates();
-            if (value is not null) _ = LoadTopicsAsync();
+            _ = LoadTopicsAsync();
         }
     }
 
@@ -183,6 +183,7 @@ public sealed class ClusterAdminViewModel : ObservableObject
     public ClusterAdminViewModel(AppState state)
     {
         _state = state;
+        _topics = new TopicListLoader(state);
         RefreshCommand = new AsyncRelayCommand(LoadTopicsAsync, () => SelectedConnection is not null);
         ApplyConfigCommand = new AsyncRelayCommand(ApplyConfigAsync,
             () => SelectedTopic is not null && Config.Any(c => c.IsChanged));
@@ -199,12 +200,8 @@ public sealed class ClusterAdminViewModel : ObservableObject
         RefreshConnectionNames();
     }
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection)) SelectedConnection = null;
-        if (SelectedConnection is null && ConnectionNames.Count == 1) SelectedConnection = ConnectionNames[0];
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection);
 
     private void RaiseCommandStates()
     {
@@ -226,18 +223,16 @@ public sealed class ClusterAdminViewModel : ObservableObject
 
     private async Task LoadTopicsAsync()
     {
-        var conn = SelectedConnection;
-        if (!TryGateway(out var gateway)) return;
-        try
+        if (await _topics.LoadAsync(SelectedConnection).ConfigureAwait(true) is not { Connected: true } topics) return;
+        if (topics.Error is not null)
         {
-            var names = await gateway.ListTopicsAsync().ConfigureAwait(true);
-            if (conn != SelectedConnection) return; // a late reply from the previous connection must not fill this list
-            var keep = SelectedTopic;
-            CollectionSync.SyncSorted(TopicNames, names);
-            if (keep is not null && TopicNames.Contains(keep)) SelectedTopic = keep;
-            Status = $"{names.Count} topic{(names.Count == 1 ? "" : "s")}.";
+            Status = $"Couldn't list topics: {topics.Error}";
+            return;
         }
-        catch (Exception ex) { Status = $"Couldn't list topics: {ex.Message}"; }
+        var keep = SelectedTopic;
+        CollectionSync.SyncSorted(TopicNames, topics.Names);
+        if (keep is not null && TopicNames.Contains(keep)) SelectedTopic = keep;
+        Status = $"{topics.Names.Count} topic{(topics.Names.Count == 1 ? "" : "s")}.";
     }
 
     private async Task LoadConfigAsync()
@@ -476,8 +471,8 @@ public sealed class ClusterAdminViewModel : ObservableObject
     {
         if (!TryGateway(out var gateway)) return;
         StopRates();
-        _sampler.Reset();
         Rates.Clear();
+        var sampler = new TopicRateSampler(); // one per run: the previous run may still be finishing a sample
         var cts = _rateCts = new CancellationTokenSource();
         IsSampling = true;
         Status = "Sampling topic sizes every 5 seconds. The first sample has no rate yet.";
@@ -493,7 +488,7 @@ public sealed class ClusterAdminViewModel : ObservableObject
                         try { totals[topic] = (await gateway.DescribeTopicAsync(topic, cts.Token).ConfigureAwait(false)).TotalMessageCount; }
                         catch (Exception ex) when (ex is not OperationCanceledException) { /* topic vanished mid-sample */ }
                     }
-                    var rates = _sampler.Add(totals, DateTimeOffset.UtcNow);
+                    var rates = sampler.Add(totals, DateTimeOffset.UtcNow);
                     _state.PostToUi(() =>
                     {
                         if (cts.IsCancellationRequested) return;
@@ -506,15 +501,19 @@ public sealed class ClusterAdminViewModel : ObservableObject
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                _state.PostToUi(() => { Status = $"Sampling stopped: {ex.Message}"; IsSampling = false; });
+                _state.PostToUi(() =>
+                {
+                    if (cts.IsCancellationRequested) return; // a stopped run must not stop the one after it
+                    Status = $"Sampling stopped: {ex.Message}";
+                    IsSampling = false;
+                });
             }
         });
     }
 
     private void StopRates()
     {
-        _rateCts?.Cancel();
-        _rateCts?.Dispose();
+        _rateCts?.Cancel(); // not disposed: the loop still uses its token
         _rateCts = null;
         IsSampling = false;
     }

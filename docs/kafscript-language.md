@@ -78,7 +78,7 @@ Every data row of every `Examples:` table becomes its own Scenario (tags on the 
 `<column>` is substituted inside quoted values and doc-strings. Outside quotes, a `<column>` is replaced
 by the cell's tokens, so it can supply a number or a word (`within <wait> seconds`). The outline's name
 is substituted the same way; a name without placeholders gets ` (example N)` appended. `\|` is a literal
-`|` in a cell. The header row must name every column once, each row must have as many cells as the
+`|` in a cell, and a cell may start with `#` (a comment goes after the last `|`). The header row must name every column once, each row must have as many cells as the
 header, and a placeholder that isn't a column is an error. A value that makes a step invalid is reported
 as `example N (line L): …`. `Scenario Template:` is accepted as a synonym.
 
@@ -93,8 +93,8 @@ A `Task` block may have one `schedule` line right after its name:
 | `schedule at 9:30`       | Runs once a day at that time - 24h clock, **local time** of the machine running KafkaStudio. |
 
 A task never overlaps with itself: if a run is still going when the next one is due, that tick is
-skipped. Tasks registered on the Tasks screen are saved and re-registered when the app starts (a
-`run once` task is restored paused, so it doesn't fire again on every start).
+skipped. Tasks registered on the Tasks screen are saved and re-registered when the app starts,
+but the app never runs them by itself: use **Run now**.
 
 A `Scenario` block never has a schedule - it's meant to be run on demand (from the Script Editor's "Run
 all", or as part of a Task via the automation scheduler if you want a scheduled check instead of a
@@ -173,6 +173,10 @@ only see messages produced from this point on.
 ```
 Given watch topic "shipment-notices" from now
 ```
+
+Each message is used by the first step that matches it. Messages a step passes over stay available, so
+later `expect` steps can match them in any order (the newest 10,000 are kept) - and a later
+`expect no message` or count also sees them.
 
 This is the step that makes the **cross-topic timing check** race-free: put it before the step that
 triggers the reaction you're checking for.
