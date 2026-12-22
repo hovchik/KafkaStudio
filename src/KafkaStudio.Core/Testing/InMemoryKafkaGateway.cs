@@ -165,12 +165,16 @@ public sealed class InMemoryKafkaGateway : IKafkaGateway
         {
             message = _broker.Append(
                 request.Topic,
-                request.Key,
+                request.Key ?? (request.RawKey is null ? null : KafkaMessage.DecodeText(request.RawKey) ?? "0x" + Convert.ToHexString(request.RawKey)),
                 request.RawValue is not null ? KafkaMessage.DecodeText(raw) : request.Value,
                 raw,
-                request.Headers,
+                request.RawHeaders is { } exact
+                    ? exact.GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Last().Value is { } b ? System.Text.Encoding.UTF8.GetString(b) : "")
+                    : request.Headers,
                 _clock.UtcNow,
-                request.Partition);
+                request.Partition,
+                request.RawKey,
+                request.RawHeaders);
         }
         catch (ArgumentOutOfRangeException ex)
         {
@@ -271,8 +275,8 @@ public sealed class InMemoryKafkaGateway : IKafkaGateway
         {
             ConsumeStartPosition.Earliest => 0,
             ConsumeStartPosition.Latest => end,
-            ConsumeStartPosition.Committed => _broker.GetCommittedOffset(options.Topic, options.ConsumerGroup, partition) is var committed and >= 0
-                ? committed + 1
+            ConsumeStartPosition.Committed => _broker.HasCommit(options.Topic, options.ConsumerGroup, partition)
+                ? _broker.GetCommittedOffset(options.Topic, options.ConsumerGroup, partition) + 1
                 : ForFallback(options.UncommittedStart),
             // No timestamp given: behave like Latest, as the real gateway does.
             ConsumeStartPosition.FromTimestamp => options.FromTimestamp is { } from ? FindFirstOffsetAtOrAfter(partitionHistory, from, end) : end,

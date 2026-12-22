@@ -526,10 +526,16 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
 
         var message = new Message<byte[]?, byte[]?>
         {
-            Key = request.Key is null ? null : Encoding.UTF8.GetBytes(request.Key),
+            Key = request.GetKeyBytes(),
             Value = request.GetValueBytes()
         };
-        if (request.Headers is { Count: > 0 })
+        if (request.RawHeaders is { Count: > 0 } exact)
+        {
+            var headers = new Headers();
+            foreach (var (key, value) in exact) headers.Add(key, value);
+            message.Headers = headers;
+        }
+        else if (request.Headers is { Count: > 0 })
         {
             var headers = new Headers();
             foreach (var (key, value) in request.Headers)
@@ -746,6 +752,16 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
 
                 if (result.Message is null) continue;
 
+                // A bounded read covers only what existed when it started: a partition that already reached
+                // its planned end can keep receiving new messages while others drain - don't hand those out.
+                if (remaining is not null && plan is not null &&
+                    result.Offset.Value >= plan.EndExclusive.GetValueOrDefault(result.TopicPartition, long.MaxValue))
+                {
+                    remaining.Remove(result.TopicPartition);
+                    if (remaining.Count == 0) break;
+                    continue;
+                }
+
                 var message = ToKafkaMessage(result, options.ConsumerGroup);
 
                 if (!writer.TryWrite(message))
@@ -922,12 +938,15 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
         // Kafka allows repeated header names; keep the last value rather than throwing (which used to
         // kill the whole subscription on the first such message).
         var headers = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (result.Message.Headers is { } rawHeaders)
+        List<KeyValuePair<string, byte[]?>>? exactHeaders = null;
+        if (result.Message.Headers is { Count: > 0 } rawHeaders)
         {
+            exactHeaders = new List<KeyValuePair<string, byte[]?>>(rawHeaders.Count);
             foreach (var header in rawHeaders)
             {
                 var bytes = header.GetValueBytes();
                 headers[header.Key] = bytes is null ? string.Empty : Encoding.UTF8.GetString(bytes);
+                exactHeaders.Add(new(header.Key, bytes));
             }
         }
 
@@ -941,9 +960,11 @@ public sealed class ConfluentKafkaGateway : IKafkaGateway
             Partition = result.Partition.Value,
             Offset = result.Offset.Value,
             Key = key,
+            RawKey = rawKey,
             Value = KafkaMessage.DecodeText(rawValue),
             RawValue = rawValue,
             Headers = headers,
+            RawHeaders = exactHeaders,
             Timestamp = new DateTimeOffset(result.Message.Timestamp.UtcDateTime),
             ConsumerGroup = consumerGroup
         };

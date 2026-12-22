@@ -14,6 +14,12 @@ public sealed record ProduceRequest
     /// </summary>
     public byte[]? RawValue { get; init; }
 
+    /// <summary>Exact key bytes; wins over <see cref="Key"/> (used when relaying a message).</summary>
+    public byte[]? RawKey { get; init; }
+
+    /// <summary>Exact headers; when set they are sent instead of <see cref="Headers"/> (used when relaying).</summary>
+    public IReadOnlyList<KeyValuePair<string, byte[]?>>? RawHeaders { get; init; }
+
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
 
     /// <summary>Leave null to let the partitioner (hash of the key, or round-robin) decide.</summary>
@@ -22,6 +28,20 @@ public sealed record ProduceRequest
     /// <summary>The bytes that will actually be sent, or null for a tombstone.</summary>
     public byte[]? GetValueBytes() =>
         RawValue ?? (Value is null ? null : System.Text.Encoding.UTF8.GetBytes(Value));
+
+    public byte[]? GetKeyBytes() =>
+        RawKey ?? (Key is null ? null : System.Text.Encoding.UTF8.GetBytes(Key));
+
+    /// <summary>The source's exact headers with <paramref name="overrides"/> replacing same-named ones, or
+    /// null when the source has no raw headers (then the text <see cref="Headers"/> are used as before).</summary>
+    public static IReadOnlyList<KeyValuePair<string, byte[]?>>? RelayHeaders(KafkaMessage source, IReadOnlyDictionary<string, string>? overrides)
+    {
+        if (source.RawHeaders is null) return null;
+        if (overrides is not { Count: > 0 }) return source.RawHeaders;
+        return source.RawHeaders.Where(h => !overrides.ContainsKey(h.Key))
+            .Concat(overrides.Select(o => new KeyValuePair<string, byte[]?>(o.Key, System.Text.Encoding.UTF8.GetBytes(o.Value))))
+            .ToList();
+    }
 }
 
 public sealed record ProduceReceipt

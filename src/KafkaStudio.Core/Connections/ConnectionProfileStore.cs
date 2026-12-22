@@ -31,24 +31,53 @@ public static class ConnectionProfileStore
     public static IReadOnlyList<ConnectionProfile> Load() =>
         JsonFileStore.Load<List<ConnectionProfile>>(FileName, new List<ConnectionProfile>())
             .Where(p => !string.IsNullOrWhiteSpace(p.Name) && p.BootstrapServers is not null)
-            .Select(p => p with { SaslPassword = Reveal(p.SaslPassword), SchemaRegistryPassword = Reveal(p.SchemaRegistryPassword) })
+            .Select(p => p with
+            {
+                SaslPassword = Reveal(p.SaslPassword),
+                SchemaRegistryPassword = Reveal(p.SchemaRegistryPassword),
+                AdvancedProperties = MapSecretProperties(p.AdvancedProperties, Reveal)
+            })
             .ToList();
 
     /// <summary>Returns an error message on failure, or null on success.</summary>
-    public static string? Save(IEnumerable<ConnectionProfile> profiles) =>
-        JsonFileStore.TrySave(FileName, profiles.Select(p => p with { SaslPassword = Hide(p.SaslPassword), SchemaRegistryPassword = Hide(p.SchemaRegistryPassword) }).ToList());
+    public static string? Save(IEnumerable<ConnectionProfile> profiles)
+    {
+        List<ConnectionProfile> hidden;
+        try
+        {
+            hidden = profiles.Select(p => p with
+            {
+                SaslPassword = Hide(p.SaslPassword),
+                SchemaRegistryPassword = Hide(p.SchemaRegistryPassword),
+                AdvancedProperties = MapSecretProperties(p.AdvancedProperties, Hide)
+            }).ToList();
+        }
+        catch (Exception ex)
+        {
+            // Never fall back to writing the secret in plain text; keep the file as it was.
+            return $"Connections were not saved: a password couldn't be encrypted ({ex.Message}).";
+        }
+        return JsonFileStore.TrySave(FileName, hidden);
+    }
+
+    /// <summary>True for advanced (librdkafka) properties that hold a secret, e.g. ssl.key.password,
+    /// sasl.jaas.config, sasl.oauthbearer.client.secret or ssl.key.pem.</summary>
+    public static bool IsSecretProperty(string key) =>
+        key.Contains("password", StringComparison.OrdinalIgnoreCase) ||
+        key.Contains("secret", StringComparison.OrdinalIgnoreCase) ||
+        key.Contains("jaas", StringComparison.OrdinalIgnoreCase) ||
+        key.Contains("key.pem", StringComparison.OrdinalIgnoreCase);
+
+    private static IReadOnlyDictionary<string, string> MapSecretProperties(IReadOnlyDictionary<string, string>? properties, Func<string?, string?> map) =>
+        (properties ?? new Dictionary<string, string>())
+            .Select(kv => (kv.Key, Value: IsSecretProperty(kv.Key) ? map(kv.Value) : kv.Value))
+            .Where(kv => kv.Value is not null) // a secret that can't be decrypted here is dropped, like the passwords
+            .ToDictionary(kv => kv.Key, kv => kv.Value!, StringComparer.Ordinal);
 
     private static string? Hide(string? secret)
     {
         if (string.IsNullOrEmpty(secret) || Protector is not { } protector) return secret;
-        try
-        {
-            return $"{protector.Scheme}:{protector.Protect(secret)}";
-        }
-        catch
-        {
-            return secret;
-        }
+        return $"{protector.Scheme}:{protector.Protect(secret)}";
     }
 
     private static string? Reveal(string? stored)

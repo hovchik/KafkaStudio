@@ -250,8 +250,8 @@ public sealed class ReconcileViewModel : ScanTabViewModel
         ExportCsvCommand = new AsyncRelayCommand(
             () => _actions.SaveTextAsync(_result!.ToCsv(), "Export reconciliation", ".csv", "CSV", "reconcile.csv", "the reconciliation"),
             () => _result is not null);
-        ShowACommand = new RelayCommand(() => ShowMessage(SelectedRow?.A), () => SelectedRow?.A is not null);
-        ShowBCommand = new RelayCommand(() => ShowMessage(SelectedRow?.B), () => SelectedRow?.B is not null);
+        ShowACommand = new RelayCommand(() => ShowMessage(SelectedRow?.A), () => SelectedRow is { A: not null, ContentDropped: false });
+        ShowBCommand = new RelayCommand(() => ShowMessage(SelectedRow?.B), () => SelectedRow is { B: not null, ContentDropped: false });
     }
 
     public AsyncRelayCommand RunCommand { get; }
@@ -297,6 +297,12 @@ public sealed class ReconcileViewModel : ScanTabViewModel
             ShowBCommand.RaiseCanExecuteChanged();
             RowDiff.Clear();
             if (value is null) return;
+            if (value.ContentDropped)
+            {
+                var at = value.A ?? value.B;
+                Status = $"This scan was too big to keep message contents. Open '{at?.Topic}' partition {at?.Partition}, offset {at?.Offset} in Topics to see it.";
+                return;
+            }
             ShowMessage(value.A ?? value.B);
             if (value.A is not null && value.B is not null)
             {
