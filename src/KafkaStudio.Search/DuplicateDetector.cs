@@ -43,6 +43,9 @@ public sealed class DuplicateDetector
 {
     public const int MaxMessagesPerGroup = 50;
 
+    /// <summary>Default cap on the message bytes kept for display across all groups.</summary>
+    public const long DefaultMaxRetainedBytes = 256L * 1024 * 1024;
+
     private sealed class Group
     {
         public required string Display;
@@ -56,15 +59,19 @@ public sealed class DuplicateDetector
     private readonly IReadOnlyList<FieldSelector> _fields;
     private readonly Dictionary<string, Group> _groups = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+    private readonly long _maxRetainedBytes;
+    private long _retainedBytes;
 
     public int MessagesSeen { get; private set; }
 
     /// <summary>Messages that had nothing to group by (no key / missing fields).</summary>
     public int Ungroupable { get; private set; }
 
-    public DuplicateDetector(DuplicateGroupBy groupBy, IReadOnlyList<FieldSelector>? fields = null)
+    public DuplicateDetector(DuplicateGroupBy groupBy, IReadOnlyList<FieldSelector>? fields = null,
+        long maxRetainedBytes = DefaultMaxRetainedBytes)
     {
         _groupBy = groupBy;
+        _maxRetainedBytes = maxRetainedBytes;
         _fields = fields ?? Array.Empty<FieldSelector>();
         if (groupBy == DuplicateGroupBy.Fields && _fields.Count == 0)
         {
@@ -89,7 +96,14 @@ public sealed class DuplicateDetector
                 _groups[key] = group;
             }
             group.Count++;
-            if (group.Messages.Count < MaxMessagesPerGroup) group.Messages.Add(message);
+            // Most groups of a big scan hold one message and are never shown, so kept messages are capped by
+            // size; a group that becomes a duplicate always keeps at least one, so every result can be opened.
+            if (group.Messages.Count < MaxMessagesPerGroup &&
+                (_retainedBytes < _maxRetainedBytes || (group.Count > 1 && group.Messages.Count == 0)))
+            {
+                group.Messages.Add(message);
+                _retainedBytes += message.ValueSize + 256;
+            }
             if (message.Timestamp < group.FirstSeen) group.FirstSeen = message.Timestamp;
             if (message.Timestamp > group.LastSeen) group.LastSeen = message.Timestamp;
         }

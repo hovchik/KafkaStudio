@@ -52,17 +52,22 @@ public sealed class RethrowEngine
         var destination = connections[rule.DestinationConnection];
 
         var delay = InitialRetryDelay;
+        var group = $"rethrow-{rule.Name}";
+        var pinned = false;
         var hasCommitted = false;
 
         while (!cancellationToken.IsCancellationRequested)
         {
+            // A rule relays new traffic, not history: commit the current tail before the first subscription,
+            // so a resubscribe after a failure resumes there instead of at a later tail (losing what arrived
+            // in between). Retried on each attempt until it works; without it we fall back to Latest.
+            if (!pinned) pinned = await TryCommitTailAsync(source, rule.SourceTopic, group, cancellationToken).ConfigureAwait(false);
+
             var options = new ConsumeOptions
             {
                 Topic = rule.SourceTopic,
-                ConsumerGroup = $"rethrow-{rule.Name}",
-                // First subscription starts at the tail (a new rule relays new traffic, not history);
-                // after a failure, resume from what was committed so nothing in between is lost.
-                StartPosition = hasCommitted ? ConsumeStartPosition.Committed : ConsumeStartPosition.Latest,
+                ConsumerGroup = group,
+                StartPosition = pinned || hasCommitted ? ConsumeStartPosition.Committed : ConsumeStartPosition.Latest,
                 // Commits are per partition: a partition this rule hasn't relayed from yet must resume
                 // at its tail too, not replay its whole history to the destination.
                 UncommittedStart = ConsumeStartPosition.Latest,
@@ -102,6 +107,24 @@ public sealed class RethrowEngine
         }
     }
 
+    private static async Task<bool> TryCommitTailAsync(IKafkaGateway source, string topic, string group, CancellationToken ct)
+    {
+        try
+        {
+            var meta = await source.DescribeTopicAsync(topic, ct).ConfigureAwait(false);
+            var tail = meta.Partitions
+                .Select(p => new OffsetChange { Topic = topic, Partition = p.Id, NewOffset = p.LatestOffset })
+                .ToList();
+            if (tail.Count == 0) return false;
+            await source.ApplyOffsetResetAsync(group, tail, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false; // broker down, no permission to commit for the group, group still active elsewhere...
+        }
+    }
+
     private async Task RelayAsync(RethrowRule rule, IKafkaGateway source, IKafkaGateway destination,
         KafkaMessage message, CancellationToken cancellationToken)
     {
@@ -132,9 +155,11 @@ public sealed class RethrowEngine
         {
             Topic = rule.DestinationTopic,
             Key = key,
+            RawKey = rule.KeepSourceKey ? message.RawKey : null, // exact bytes, so a binary key keeps its partition
             Value = message.Value,
             RawValue = message.RawValue,
-            Headers = headers
+            Headers = headers,
+            RawHeaders = ProduceRequest.RelayHeaders(message, rule.ExtraHeaders)
         };
 
         // Produce failures (destination down, auth, too large) are retried right here, with backoff,

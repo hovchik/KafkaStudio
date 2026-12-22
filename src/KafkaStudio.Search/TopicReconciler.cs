@@ -16,6 +16,10 @@ public sealed record ReconcileRow
     public int CountA { get; init; }
     public int CountB { get; init; }
 
+    /// <summary>True when the scan was too big to keep message contents: <see cref="A"/>/<see cref="B"/>
+    /// then carry position, timestamp and key only (no value or headers).</summary>
+    public bool ContentDropped { get; init; }
+
     /// <summary>"$.amount: 10 ≠ 12; $.currency: EUR ≠ USD" for mismatched rows.</summary>
     public string Differences { get; init; } = "";
 
@@ -46,6 +50,9 @@ public sealed record ReconcileRequest
 
     public SearchRange Range { get; init; } = SearchRange.All;
     public bool CaseSensitive { get; init; } = true;
+
+    /// <summary>Cap on the message bytes kept (both sides together); past it only positions and compare values are kept.</summary>
+    public long MaxRetainedBytes { get; init; } = 256L * 1024 * 1024;
 }
 
 public sealed record ReconcileResult
@@ -111,13 +118,25 @@ public sealed record ReconcileResult
 /// </summary>
 public static class TopicReconciler
 {
+    /// <summary>The earliest message for a join value. <see cref="Kept"/> is false when only its position was
+    /// kept (memory cap); <see cref="CompareValues"/> are read up front so comparing still works then.</summary>
+    private sealed record Entry(int Count, KafkaMessage First, bool Kept, string?[] CompareValues);
+
     private sealed class Side
     {
-        public readonly ConcurrentDictionary<string, (int Count, KafkaMessage First)> ByJoin;
+        public readonly ConcurrentDictionary<string, Entry> ByJoin;
         public int Unjoinable;
 
         public Side(bool caseSensitive) =>
-            ByJoin = new ConcurrentDictionary<string, (int, KafkaMessage)>(caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            ByJoin = new ConcurrentDictionary<string, Entry>(caseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class Budget(long bytes)
+    {
+        private long _remaining = bytes;
+
+        // shortcut: a replaced earlier "first" message isn't refunded, so the cap can be reached a bit early; fine for a cap.
+        public bool TryTake(KafkaMessage m) => Interlocked.Add(ref _remaining, -(m.ValueSize + 256)) >= 0;
     }
 
     public static async Task<ReconcileResult> RunAsync(
@@ -132,12 +151,13 @@ public static class TopicReconciler
 
         var a = new Side(request.CaseSensitive);
         var b = new Side(request.CaseSensitive);
+        var budget = new Budget(request.MaxRetainedBytes);
         var topics = new[] { request.TopicA, request.TopicB };
 
         var scan = await TopicScanner.ScanAsync(gateway, topics, request.Range, (topic, message) =>
         {
-            if (topic == request.TopicA) Add(a, request.JoinA, message);
-            if (topic == request.TopicB) Add(b, request.JoinB, message);
+            if (topic == request.TopicA) Add(a, request.JoinA, message, request.CompareFields, budget);
+            if (topic == request.TopicB) Add(b, request.JoinB, message, request.CompareFields, budget);
             return ScanDecision.Continue;
         }, cancellationToken, progress, now: now).ConfigureAwait(false);
 
@@ -148,25 +168,26 @@ public static class TopicReconciler
         {
             if (b.ByJoin.TryGetValue(join, out var right))
             {
-                var differences = Compare(left.First, right.First, request.CompareFields, comparison);
+                var differences = Compare(left.CompareValues, right.CompareValues, request.CompareFields, comparison);
                 rows.Add(new ReconcileRow
                 {
                     JoinValue = join,
                     Status = differences.Length == 0 ? ReconcileStatus.Matched : ReconcileStatus.Mismatched,
                     A = left.First, B = right.First, CountA = left.Count, CountB = right.Count,
+                    ContentDropped = !left.Kept || !right.Kept,
                     Differences = differences
                 });
             }
             else
             {
-                rows.Add(new ReconcileRow { JoinValue = join, Status = ReconcileStatus.OnlyInA, A = left.First, CountA = left.Count });
+                rows.Add(new ReconcileRow { JoinValue = join, Status = ReconcileStatus.OnlyInA, A = left.First, CountA = left.Count, ContentDropped = !left.Kept });
             }
         }
         foreach (var (join, right) in b.ByJoin)
         {
             if (!a.ByJoin.ContainsKey(join))
             {
-                rows.Add(new ReconcileRow { JoinValue = join, Status = ReconcileStatus.OnlyInB, B = right.First, CountB = right.Count });
+                rows.Add(new ReconcileRow { JoinValue = join, Status = ReconcileStatus.OnlyInB, B = right.First, CountB = right.Count, ContentDropped = !right.Kept });
             }
         }
 
@@ -185,7 +206,7 @@ public static class TopicReconciler
         return new ReconcileResult { Rows = ordered, Scan = scan, UnjoinableA = a.Unjoinable, UnjoinableB = b.Unjoinable };
     }
 
-    private static void Add(Side side, FieldSelector join, KafkaMessage message)
+    private static void Add(Side side, FieldSelector join, KafkaMessage message, IReadOnlyList<FieldSelector> compare, Budget budget)
     {
         var value = join.Read(message)?.Trim();
         if (string.IsNullOrEmpty(value))
@@ -193,21 +214,32 @@ public static class TopicReconciler
             Interlocked.Increment(ref side.Unjoinable);
             return;
         }
-        side.ByJoin.AddOrUpdate(value, _ => (1, message), (_, existing) =>
-            (existing.Count + 1, message.Timestamp < existing.First.Timestamp ? message : existing.First));
+        side.ByJoin.AddOrUpdate(value, _ => NewEntry(1, message, compare, budget), (_, existing) =>
+            message.Timestamp < existing.First.Timestamp
+                ? NewEntry(existing.Count + 1, message, compare, budget)
+                : existing with { Count = existing.Count + 1 });
     }
 
-    private static string Compare(KafkaMessage a, KafkaMessage b, IReadOnlyList<FieldSelector> fields, StringComparison comparison)
+    private static Entry NewEntry(int count, KafkaMessage message, IReadOnlyList<FieldSelector> compare, Budget budget)
+    {
+        // Trimmed, like the join values; compared under the request's case rule.
+        var values = compare.Select(f => f.Read(message)?.Trim()).ToArray();
+        var kept = budget.TryTake(message);
+        var first = kept ? message : message with
+        {
+            Value = null, RawValue = null, Headers = new Dictionary<string, string>(), RawHeaders = null
+        };
+        return new Entry(count, first, kept, values);
+    }
+
+    private static string Compare(string?[] a, string?[] b, IReadOnlyList<FieldSelector> fields, StringComparison comparison)
     {
         var differences = new List<string>();
-        foreach (var field in fields)
+        for (var i = 0; i < fields.Count; i++)
         {
-            // Trimmed and under the request's case rule, like the join values.
-            var left = field.Read(a)?.Trim();
-            var right = field.Read(b)?.Trim();
-            if (!string.Equals(left, right, comparison))
+            if (!string.Equals(a[i], b[i], comparison))
             {
-                differences.Add($"{field.Label}: {Short(left)} ≠ {Short(right)}");
+                differences.Add($"{fields[i].Label}: {Short(a[i])} ≠ {Short(b[i])}");
             }
         }
         return string.Join("; ", differences);

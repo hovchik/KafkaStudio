@@ -14,7 +14,14 @@ public static class ConnectionProfileTransfer
 
     public static string Export(IEnumerable<ConnectionProfile> profiles, bool includePasswords) =>
         JsonSerializer.Serialize(
-            profiles.Select(p => includePasswords ? p : p with { SaslPassword = null, SchemaRegistryPassword = null }).ToList(),
+            profiles.Select(p => includePasswords ? p : p with
+            {
+                SaslPassword = null,
+                SchemaRegistryPassword = null,
+                AdvancedProperties = (p.AdvancedProperties ?? new Dictionary<string, string>())
+                    .Where(kv => !ConnectionProfileStore.IsSecretProperty(kv.Key))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal)
+            }).ToList(),
             JsonFileStore.SerializerOptions);
 
     /// <summary>Parses an exported file. Throws <see cref="FormatException"/> when it isn't one.</summary>

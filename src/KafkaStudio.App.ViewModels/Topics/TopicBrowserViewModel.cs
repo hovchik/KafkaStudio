@@ -345,6 +345,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
     public bool HasDeletePanel => DeletePanelText is not null;
 
     private KafkaMessage? _deleteTarget;
+    private string? _deleteConnection;
 
     /// <summary>Step 1: checks that the selected message can be deleted and asks for confirmation (or explains why not).</summary>
     public AsyncRelayCommand DeleteSelectedCommand { get; private set; } = null!;
@@ -368,8 +369,8 @@ public sealed class TopicBrowserViewModel : ObservableObject
     private async Task PrepareDeleteAsync()
     {
         CancelDeleteCommand.Execute(null);
-        if (SelectedMessage is not { } m || SelectedConnection is null ||
-            !_state.Connections.TryGetValue(SelectedConnection, out var gateway))
+        if (SelectedMessage is not { } m || SelectedConnection is not { } conn ||
+            !_state.Connections.TryGetValue(conn, out var gateway))
         {
             return;
         }
@@ -400,7 +401,10 @@ public sealed class TopicBrowserViewModel : ObservableObject
             return;
         }
 
+        // The check above awaited: a different message or connection picked meanwhile must not arm the confirm.
+        if (!ReferenceEquals(SelectedMessage, m) || SelectedConnection != conn) return;
         _deleteTarget = m;
+        _deleteConnection = conn;
         DeletePanelText = $"Delete the message with key \"{m.Key}\" from '{m.Topic}'? This sends a tombstone for that key; " +
             "once Kafka compacts the topic, every message with this key before the tombstone is removed, not just this one. This can't be undone.";
         IsDeleteConfirmPending = true;
@@ -409,9 +413,9 @@ public sealed class TopicBrowserViewModel : ObservableObject
     private async Task ConfirmDeleteAsync()
     {
         var target = _deleteTarget;
+        var conn = _deleteConnection;
         CancelDeleteCommand.Execute(null);
-        if (target is null || SelectedConnection is null ||
-            !_state.Connections.TryGetValue(SelectedConnection, out var gateway))
+        if (target is null || conn is null || !_state.Connections.TryGetValue(conn, out var gateway))
         {
             return;
         }
@@ -423,6 +427,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
             {
                 Topic = target.Topic,
                 Key = target.Key,
+                RawKey = target.RawKey, // the exact key bytes: Key is only a preview for a binary key
                 Value = null,
                 Partition = target.Partition
             }).ConfigureAwait(true);

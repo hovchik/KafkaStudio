@@ -32,6 +32,14 @@ public sealed record KafkaMessage
     /// <summary>Exact value bytes as stored in Kafka (null for a tombstone).</summary>
     public byte[]? RawValue { get; init; }
 
+    /// <summary>The key's exact bytes, when the gateway has them. <see cref="Key"/> is only a display form
+    /// (a hex preview for a binary key), so anything that re-produces the message must send these.</summary>
+    public byte[]? RawKey { get; init; }
+
+    /// <summary>The headers' exact bytes in their original order, repeats included, when the gateway has
+    /// them. <see cref="Headers"/> is a text view (last value per name) for display and conditions.</summary>
+    public IReadOnlyList<KeyValuePair<string, byte[]?>>? RawHeaders { get; init; }
+
     public IReadOnlyDictionary<string, string> Headers { get; init; } =
         new Dictionary<string, string>();
 

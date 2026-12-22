@@ -195,7 +195,8 @@ public sealed class InMemoryKafkaBroker
     }
 
     public KafkaMessage Append(string topic, string? key, string? value, byte[]? rawValue,
-        IReadOnlyDictionary<string, string>? headers, DateTimeOffset timestamp, int? partition = null)
+        IReadOnlyDictionary<string, string>? headers, DateTimeOffset timestamp, int? partition = null,
+        byte[]? rawKey = null, IReadOnlyList<KeyValuePair<string, byte[]?>>? rawHeaders = null)
     {
         // Copy so a caller mutating its dictionary afterwards can't rewrite "stored" history.
         headers = headers is null ? null : new Dictionary<string, string>(headers);
@@ -217,9 +218,11 @@ public sealed class InMemoryKafkaBroker
                 Partition = target,
                 Offset = part.NextOffset++,
                 Key = key,
+                RawKey = rawKey,
                 Value = value,
                 RawValue = rawValue,
                 Headers = headers ?? new Dictionary<string, string>(),
+                RawHeaders = rawHeaders?.ToList(),
                 Timestamp = timestamp
             };
             part.Messages.Add(message);
@@ -328,6 +331,11 @@ public sealed class InMemoryKafkaBroker
         }
         return removed;
     }
+
+    /// <summary>True when the group has a commit on the partition, including "next offset 0" (stored as -1),
+    /// which Kafka treats as a real commit rather than as "nothing committed".</summary>
+    public bool HasCommit(string topic, string consumerGroup, int partition = 0) =>
+        GetOrCreate(topic).CommittedOffsets.ContainsKey((consumerGroup, partition));
 
     public long GetCommittedOffset(string topic, string consumerGroup, int partition = 0)
     {

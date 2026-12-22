@@ -50,7 +50,8 @@ public sealed class FieldMasker
         {
             result = result with
             {
-                Headers = message.Headers.ToDictionary(h => h.Key, h => _headers.Contains(h.Key) ? Mask : h.Value)
+                Headers = message.Headers.ToDictionary(h => h.Key, h => _headers.Contains(h.Key) ? Mask : h.Value),
+                RawHeaders = null // the exact bytes would still hold the masked values
             };
         }
 

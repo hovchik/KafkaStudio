@@ -226,10 +226,12 @@ public sealed class ClusterAdminViewModel : ObservableObject
 
     private async Task LoadTopicsAsync()
     {
+        var conn = SelectedConnection;
         if (!TryGateway(out var gateway)) return;
         try
         {
             var names = await gateway.ListTopicsAsync().ConfigureAwait(true);
+            if (conn != SelectedConnection) return; // a late reply from the previous connection must not fill this list
             var keep = SelectedTopic;
             CollectionSync.SyncSorted(TopicNames, names);
             if (keep is not null && TopicNames.Contains(keep)) SelectedTopic = keep;
@@ -240,11 +242,12 @@ public sealed class ClusterAdminViewModel : ObservableObject
 
     private async Task LoadConfigAsync()
     {
+        var conn = SelectedConnection;
         if (!TryGateway(out var gateway) || SelectedTopic is not { } topic) return;
         try
         {
             var entries = await gateway.GetTopicConfigAsync(topic).ConfigureAwait(true);
-            if (topic != SelectedTopic) return;
+            if (topic != SelectedTopic || conn != SelectedConnection) return;
             Config.Clear();
             foreach (var entry in entries)
             {
@@ -286,12 +289,12 @@ public sealed class ClusterAdminViewModel : ObservableObject
 
     private void StageAddPartitions()
     {
-        if (SelectedTopic is not { } topic) return;
+        if (SelectedTopic is not { } topic || SelectedConnection is not { } conn) return;
         var total = NewPartitionTotal;
-        ConfirmText = $"Grow '{topic}' to {total} partitions? Partitions can never be removed, and keyed messages will map to different partitions for new data.";
+        ConfirmText = $"Grow '{topic}' on '{conn}' to {total} partitions? Partitions can never be removed, and keyed messages will map to different partitions for new data.";
         _pending = async () =>
         {
-            if (!TryGateway(out var gateway)) return;
+            if (!_state.Connections.TryGetValue(conn, out var gateway)) return;
             await gateway.CreatePartitionsAsync(topic, total).ConfigureAwait(true);
             Status = $"'{topic}' now has {total} partitions.";
             await LoadConfigAsync().ConfigureAwait(true);
@@ -301,15 +304,15 @@ public sealed class ClusterAdminViewModel : ObservableObject
 
     private void StageDeleteTopic()
     {
-        if (SelectedTopic is not { } topic) return;
-        ConfirmText = $"Delete topic '{topic}' and ALL of its messages? This cannot be undone.";
+        if (SelectedTopic is not { } topic || SelectedConnection is not { } conn) return;
+        ConfirmText = $"Delete topic '{topic}' on '{conn}' and ALL of its messages? This cannot be undone.";
         _pending = async () =>
         {
-            if (!TryGateway(out var gateway)) return;
+            if (!_state.Connections.TryGetValue(conn, out var gateway)) return;
             await gateway.DeleteTopicAsync(topic).ConfigureAwait(true);
             Status = $"Deleted topic '{topic}'.";
             SelectedTopic = null;
-            _state.RaiseTopicsChanged(SelectedConnection!);
+            _state.RaiseTopicsChanged(conn);
         };
         ConfirmCommand.RaiseCanExecuteChanged();
     }

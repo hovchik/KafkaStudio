@@ -520,8 +520,9 @@ public sealed class ScriptRunner
             : null;
 
         // Relay keeps the source's headers (overridable per header), like a Rethrow Rule does.
+        var overrides = RenderHeaders(a.Headers, ctx);
         var headers = new Dictionary<string, string>(source.Headers, StringComparer.Ordinal);
-        foreach (var (name, value) in RenderHeaders(a.Headers, ctx) ?? new Dictionary<string, string>())
+        foreach (var (name, value) in overrides ?? new Dictionary<string, string>())
         {
             headers[name] = value;
         }
@@ -530,9 +531,11 @@ public sealed class ScriptRunner
         {
             Topic = topic,
             Key = key,
+            RawKey = a.KeepSourceKey ? source.RawKey : null,
             Value = source.Value,
             RawValue = source.RawValue, // byte-for-byte, so binary payloads survive the relay
-            Headers = headers.Count == 0 ? null : headers
+            Headers = headers.Count == 0 ? null : headers,
+            RawHeaders = ProduceRequest.RelayHeaders(source, overrides)
         }, ct).ConfigureAwait(false);
 
         return $"rethrew message to {topic}#{receipt.Partition}@{receipt.Offset}";
