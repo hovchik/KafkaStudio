@@ -38,8 +38,6 @@ public sealed class RethrowManager : IAsyncDisposable
     /// </summary>
     public event Action<RethrowRule, Exception?>? RuleStopped;
 
-    public IReadOnlyCollection<string> RunningRuleNames => (IReadOnlyCollection<string>)_running.Keys;
-
     public bool IsRunning(string ruleName) => _running.ContainsKey(ruleName);
 
     /// <summary>Starts relaying. Throws <see cref="ArgumentException"/> for an invalid rule and

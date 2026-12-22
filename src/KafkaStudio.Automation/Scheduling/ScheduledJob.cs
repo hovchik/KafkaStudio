@@ -13,9 +13,6 @@ public sealed class ScheduledJob
     public required ScriptBlock Block { get; init; }
     public required IReadOnlyDictionary<string, IKafkaGateway> Connections { get; init; }
 
-    /// <summary>Disabled jobs keep their schedule but are skipped by the timer (Run now still works).</summary>
-    public bool Enabled { get; set; } = true;
-
     public DateTimeOffset? LastRunAt { get; internal set; }
     public DateTimeOffset? NextRunAt { get; internal set; }
     public int RunCount { get; internal set; }

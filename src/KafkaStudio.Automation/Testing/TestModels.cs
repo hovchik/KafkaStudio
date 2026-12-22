@@ -52,8 +52,6 @@ public sealed record TestCaseResult
     public IReadOnlyList<string> EarlierFailures { get; init; } = Array.Empty<string>();
 
     public bool IsFlaky => Outcome == TestOutcome.Passed && Attempts > 1;
-
-    public StepResult? FailedStep => Steps.LastOrDefault(s => s.Status is StepStatus.Failed or StepStatus.Cancelled);
 }
 
 /// <summary>Everything a report needs about one suite run.</summary>

@@ -24,15 +24,16 @@ Built with .NET 10 and Avalonia UI.
 |---|---|---|
 | `KafkaStudio.Core` | Domain models + the `IKafkaGateway` abstraction everything else is built on, an in-memory fake broker/gateway used for tests and "offline demo" mode, and a JSON Schema validator/inferrer for contract tests. | none |
 | `KafkaStudio.Scripting` | KafScript: lexer, parser, AST, and the interpreter that runs a parsed script against an `IKafkaGateway`. | none |
-| `KafkaStudio.Automation` | The scheduler for `Task` blocks, the rethrow engine/manager, run history, a loader for `.kafscript` files, and the QA test engine: tag filters, test discovery, the suite runner (retries, fail-fast, timeouts), JUnit/HTML/Markdown reports and the `kafkastudio test` command. | none |
+| `KafkaStudio.Automation` | The scheduler for `Task` blocks, the rethrow engine/manager, and the QA test engine: tag filters, test discovery, the suite runner (retries, fail-fast, timeouts), JUnit/HTML/Markdown reports and the `kafkastudio test` command. | none |
 | `KafkaStudio.Search` | Data finding: a query language for messages, existence and bulk id checks, traces, two-topic reconciliation, similarity, duplicates, field statistics, structural diffs, search → KafScript. | none |
 | `KafkaStudio.App.ViewModels` | All UI state and logic (MVVM), framework-agnostic. | none |
 | `KafkaStudio.Kafka` | The real Kafka client: `ConfluentKafkaGateway`, an `IKafkaGateway` implementation over Confluent.Kafka/librdkafka. | Confluent.Kafka |
 | `KafkaStudio.App` | The Avalonia desktop app: windows, views, styling. | Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent, Avalonia.Fonts.Inter |
 | `KafkaStudio.Cli` | `kafkastudio`, the headless test runner for CI (a thin shell over `TestCommand` in Automation, plus the real Kafka client). | via KafkaStudio.Kafka |
-| `KafkaStudio.Tests` | A self-contained test suite (142 tests) covering the language, interpreter, scheduler, rethrow engine, data search engine, QA test engine (schema validation, suite runner, reports, CLI), ViewModels, the sample scripts, and regression tests for every fixed bug. | none (see below) |
+| `KafkaStudio.Tests` | A self-contained test suite covering the language, interpreter, scheduler, rethrow engine, data search engine, QA test engine (schema validation, suite runner, reports, CLI), ViewModels, the sample scripts, and regression tests for every fixed bug. | none (see below) |
+| `KafkaStudio.Kafka.Tests` | Tests for the real Kafka client, run against the mock cluster built into librdkafka (no broker needed). | via KafkaStudio.Kafka |
 
-Six of the nine projects - Core, Scripting, Automation, Search, App.ViewModels, and Tests, which together are
+Six of the ten projects - Core, Scripting, Automation, Search, App.ViewModels, and Tests, which together are
 the engine that does the actual "checks and automation" work this app exists for - have **zero external
 dependencies** and build with nothing but the .NET SDK.
 
@@ -89,6 +90,9 @@ dotnet run --project src/KafkaStudio.App
 # Run the test suite (fast, no Kafka broker needed):
 dotnet run --project tests/KafkaStudio.Tests
 
+# Run the Kafka client tests (also no broker needed):
+dotnet run --project tests/KafkaStudio.Kafka.Tests
+
 # Run a KafScript test pack headlessly (CI): the QA samples against the in-memory demo broker...
 dotnet run --project src/KafkaStudio.Cli -- test samples/qa --demo local --junit reports/junit.xml --html reports/report.html
 # ...or against a real cluster, selecting by tag:
@@ -135,8 +139,8 @@ a real cluster). Topics created from the app get the partitions and replication 
 4. **Consume** (`Ctrl+3`) - live tail with pause/resume, live filtering, a message inspector and export.
 5. **Scripts** (`Ctrl+4`) - write and run KafScript scenarios; step results stream in live, runs can be
    stopped, scripts open from / save to `.kafscript` files (`Ctrl+O` / `Ctrl+S`, run with `F5`).
-6. **Tasks & Checks** (`Ctrl+5`) - register `Task` blocks to run on a schedule; pause/resume, run now,
-   pass/fail history. Registered tasks survive restarts.
+6. **Tasks & Checks** (`Ctrl+5`) - register `Task` blocks and run them with **Run now**, with a pass/fail
+   history. Nothing runs by itself; a schedule is only shown. Registered tasks survive restarts.
 7. **Rethrow Rules** (`Ctrl+6`) - point-and-click continuous relay from one topic to another, with an
    optional filter and extra header; at-least-once, retries on broker errors, rules are saved.
 8. **Find Data** (`Ctrl+7`) - does this (or similar) data exist, and where? Structured or fuzzy search
@@ -201,14 +205,15 @@ KafkaStudio.slnx
 src/
   KafkaStudio.Core/            domain models, IKafkaGateway, in-memory fake broker
   KafkaStudio.Scripting/       KafScript: lexer, parser, AST, interpreter
-  KafkaStudio.Automation/      scheduler, rethrow engine, run history, script loader
+  KafkaStudio.Automation/      scheduler, rethrow engine, QA test engine
   KafkaStudio.Search/          data finding: queries, existence/bulk checks, traces, reconcile, similarity
   KafkaStudio.App.ViewModels/  MVVM layer (zero external dependencies)
   KafkaStudio.Kafka/           real Confluent.Kafka-backed IKafkaGateway
   KafkaStudio.App/             Avalonia desktop app
   KafkaStudio.Cli/             kafkastudio: headless test runner for CI
 tests/
-  KafkaStudio.Tests/           self-contained test suite (142 tests, no external test framework)
+  KafkaStudio.Tests/           self-contained test suite (no external test framework)
+  KafkaStudio.Kafka.Tests/     real client against librdkafka's mock cluster
 samples/
   *.kafscript                  runnable examples of every priority workflow
   qa/                          a QA test pack: contracts, negative checks, outlines, test data

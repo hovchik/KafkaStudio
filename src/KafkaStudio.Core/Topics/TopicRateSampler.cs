@@ -30,10 +30,4 @@ public sealed class TopicRateSampler
         _previousAt = at;
         return rates;
     }
-
-    public void Reset()
-    {
-        _previous = new Dictionary<string, long>(StringComparer.Ordinal);
-        _previousAt = null;
-    }
 }

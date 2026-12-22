@@ -64,21 +64,18 @@
                           <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
                             <Border Classes="badge"><TextBlock Text="{Binding Schedule}" /></Border>
-                            <Border Classes="badge warn" IsVisible="{Binding !IsEnabled}"><TextBlock Text="paused" /></Border>
                             <Border Classes="badge ok" IsVisible="{Binding IsRunning}"><TextBlock Text="running" /></Border>
                           </StackPanel>
                           <WrapPanel Grid.Row="0" Grid.Column="2">
                             <Button Classes="small" Content="Run now" Margin="0,0,4,0"
                                     Command="{Binding #JobsList.DataContext.RunNowCommand}" CommandParameter="{Binding}" />
-                            <Button Classes="small" Content="Pause / resume" Margin="0,0,4,0"
-                                    Command="{Binding #JobsList.DataContext.ToggleEnabledCommand}" CommandParameter="{Binding}" />
                             <Button Classes="small" Content="Edit" Margin="0,0,4,0" ToolTip.Tip="Load this task's source into the editor"
                                     Command="{Binding #JobsList.DataContext.EditCommand}" CommandParameter="{Binding}" />
                             <Button Classes="small danger" Content="Remove"
                                     Command="{Binding #JobsList.DataContext.RemoveCommand}" CommandParameter="{Binding}" />
                           </WrapPanel>
                           <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="muted" Margin="0,4,0,0">
-                            <Run Text="{Binding NextRun}" /><Run Text="   " /><Run Text="{Binding LastRun}" /><Run Text="   runs: " /><Run Text="{Binding RunCount}" /><Run Text="   failures: " /><Run Text="{Binding FailCount}" />
+                            <Run Text="{Binding LastRun}" /><Run Text="   runs: " /><Run Text="{Binding RunCount}" /><Run Text="   failures: " /><Run Text="{Binding FailCount}" />
                           </TextBlock>
                           <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding LastResult}" FontSize="12"
                                                Margin="0,4,0,0" TextWrapping="Wrap"

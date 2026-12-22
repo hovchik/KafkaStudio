@@ -80,18 +80,8 @@ public sealed class BrokersViewModel : ObservableObject
         RefreshConnectionNames();
     }
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection))
-        {
-            SelectedConnection = null;
-        }
-        if (SelectedConnection is null && ConnectionNames.Count == 1)
-        {
-            SelectedConnection = ConnectionNames[0];
-        }
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection);
 
     public async Task RefreshAsync()
     {

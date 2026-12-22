@@ -43,11 +43,12 @@ public sealed partial class ContractCheckViewModel : ObservableObject
 
     private readonly AppState _state;
     private CancellationTokenSource? _cts;
-    private CancellationTokenSource? _topicsCts;
+    private readonly TopicListLoader _topics;
 
     public ContractCheckViewModel(AppState state)
     {
         _state = state;
+        _topics = new TopicListLoader(state);
         Actions = new MessageActions(state, () => SelectedConnection, s => StatusMessage = s);
         LoadTopicsCommand = new AsyncRelayCommand(LoadTopicsAsync, () => SelectedConnection is not null);
         ValidateCommand = new AsyncRelayCommand(ValidateAsync, () => CanScan() && SchemaError is null && !string.IsNullOrWhiteSpace(SchemaText));
@@ -75,7 +76,7 @@ public sealed partial class ContractCheckViewModel : ObservableObject
             if (!SetProperty(ref _selectedConnection, value)) return;
             RaiseCommandStates();
             TopicNames.Clear();
-            if (value is not null) _ = LoadTopicsAsync();
+            _ = LoadTopicsAsync();
         }
     }
 
@@ -158,36 +159,14 @@ public sealed partial class ContractCheckViewModel : ObservableObject
         ToScriptCommand?.RaiseCanExecuteChanged();
     }
 
-    private void RefreshConnections()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is null || !_state.Connections.ContainsKey(SelectedConnection))
-        {
-            SelectedConnection = ConnectionNames.FirstOrDefault();
-        }
-    }
+    private void RefreshConnections() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection, pickFirst: true);
 
     private async Task LoadTopicsAsync()
     {
-        _topicsCts?.Cancel();
-        var cts = new CancellationTokenSource();
-        _topicsCts = cts;
-
-        if (SelectedConnection is null || !_state.Connections.TryGetValue(SelectedConnection, out var gateway)) return;
-        try
-        {
-            var topics = await gateway.ListTopicsAsync(cts.Token).ConfigureAwait(true);
-            if (cts.IsCancellationRequested) return;
-            CollectionSync.SyncSorted(TopicNames, topics);
-        }
-        catch (OperationCanceledException)
-        {
-            // superseded by a newer connection selection - ignore.
-        }
-        catch (Exception ex)
-        {
-            if (!cts.IsCancellationRequested) StatusMessage = $"Could not list topics: {ex.Message}";
-        }
+        if (await _topics.LoadAsync(SelectedConnection).ConfigureAwait(true) is not { Connected: true } topics) return;
+        if (topics.Error is null) CollectionSync.SyncSorted(TopicNames, topics.Names);
+        else StatusMessage = $"Could not list topics: {topics.Error}";
     }
 
     /// <summary>Reads the topic (newest N per partition, or everything up to <see cref="MaxMessages"/>).</summary>

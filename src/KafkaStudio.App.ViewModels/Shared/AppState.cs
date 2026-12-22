@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using KafkaStudio.Automation.History;
 using KafkaStudio.Automation.Rethrow;
 using KafkaStudio.Automation.Scheduling;
 using KafkaStudio.Core.Abstractions;
@@ -96,7 +95,6 @@ public sealed class AppState : IAsyncDisposable
 
     public AutomationScheduler Scheduler { get; } = new();
     public RethrowManager RethrowManager { get; } = new();
-    public RunHistoryStore RunHistory { get; } = new();
 
     /// <summary>Shared broker used when a connection profile is added in "offline / demo" mode
     /// (no real cluster configured yet) - lets every screen be exercised without Kafka installed.</summary>

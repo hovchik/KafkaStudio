@@ -23,7 +23,7 @@ public sealed record Choice<T>(T Value, string Label)
 public sealed class SearchScopeViewModel : ObservableObject
 {
     private readonly AppState _state;
-    private CancellationTokenSource? _topicsCts;
+    private readonly TopicListLoader _topicsLoader;
     private readonly List<string> _allTopics = new();
 
     public ObservableCollection<string> ConnectionNames { get; } = new();
@@ -44,6 +44,7 @@ public sealed class SearchScopeViewModel : ObservableObject
     public SearchScopeViewModel(AppState state)
     {
         _state = state;
+        _topicsLoader = new TopicListLoader(state);
         _selectedRangeKind = RangeKinds[0];
         _state.ConnectionsChanged += RefreshConnectionNames;
         _state.SavedTopicSetsChanged += ReloadTopicSets;
@@ -238,12 +239,8 @@ public sealed class SearchScopeViewModel : ObservableObject
         return true;
     }
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection)) SelectedConnection = null;
-        if (SelectedConnection is null && ConnectionNames.Count > 0) SelectedConnection = ConnectionNames[0];
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection, pickFirst: true);
 
     private void ReloadTopicSets()
     {
@@ -259,45 +256,21 @@ public sealed class SearchScopeViewModel : ObservableObject
 
     public async Task RefreshTopicsAsync()
     {
-        var old = _topicsCts;
-        old?.Cancel();
-        old?.Dispose();
-        var cts = new CancellationTokenSource();
-        _topicsCts = cts;
-
-        var gateway = SelectedConnection is not null && _state.Connections.TryGetValue(SelectedConnection, out var g) ? g : null;
-        if (gateway is null)
+        IsLoadingTopics = true;
+        TopicsError = null;
+        if (await _topicsLoader.LoadAsync(SelectedConnection).ConfigureAwait(true) is not { } topics) return;
+        IsLoadingTopics = false;
+        if (topics.Error is not null)
         {
-            _allTopics.Clear();
-            TopicNames.Clear();
-            OnPropertyChanged(nameof(ScopeSummary));
+            TopicsError = $"Failed to load topics: {topics.Error}";
             return;
         }
 
-        IsLoadingTopics = true;
-        TopicsError = null;
-        try
-        {
-            var names = await gateway.ListTopicsAsync(cts.Token).ConfigureAwait(true);
-            if (cts.IsCancellationRequested) return;
-            _allTopics.Clear();
-            _allTopics.AddRange(names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
-            CollectionSync.SyncSorted(TopicNames, _allTopics);
-            OnPropertyChanged(nameof(ScopeSummary));
-            TopicsLoaded?.Invoke();
-        }
-        catch (OperationCanceledException)
-        {
-            // superseded
-        }
-        catch (Exception ex)
-        {
-            if (!cts.IsCancellationRequested) TopicsError = $"Failed to load topics: {ex.Message}";
-        }
-        finally
-        {
-            if (ReferenceEquals(_topicsCts, cts)) IsLoadingTopics = false;
-        }
+        _allTopics.Clear();
+        _allTopics.AddRange(topics.Names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+        CollectionSync.SyncSorted(TopicNames, _allTopics);
+        OnPropertyChanged(nameof(ScopeSummary));
+        if (topics.Connected) TopicsLoaded?.Invoke();
     }
 }
 

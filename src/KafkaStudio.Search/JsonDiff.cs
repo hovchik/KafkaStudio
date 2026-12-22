@@ -60,11 +60,13 @@ public static class JsonDiff
         foreach (var path in paths)
         {
             if (IsIgnored(path, options.IgnorePaths)) continue;
-            var inLeft = l.TryGetValue(path, out var lv);
-            var inRight = r.TryGetValue(path, out var rv);
+            var inLeft = l.TryGetValue(path, out var leftField);
+            var inRight = r.TryGetValue(path, out var rightField);
+            var (lv, lt) = leftField;
+            var (rv, rt) = rightField;
             var kind = !inLeft ? DiffKind.Added
                 : !inRight ? DiffKind.Removed
-                : string.Equals(lv, rv, StringComparison.Ordinal) ? DiffKind.Unchanged
+                : lt == rt && string.Equals(lv, rv, StringComparison.Ordinal) ? DiffKind.Unchanged
                 : DiffKind.Changed;
 
             var isVolatile = path != "key" && (VolatileFields.IsVolatileName(path) ||
@@ -85,6 +87,12 @@ public static class JsonDiff
             }
             if (kind != DiffKind.Unchanged || options.IncludeUnchanged)
             {
+                if (kind == DiffKind.Changed && (lv ?? "null") == (rv ?? "null"))
+                {
+                    // Only the JSON type differs ("42" and 42): quote the string so the row shows it.
+                    if (lt == JsonLeafType.String) lv = $"\"{lv}\"";
+                    if (rt == JsonLeafType.String) rv = $"\"{rv}\"";
+                }
                 entries.Add(new DiffEntry(path, kind, lv, rv, isVolatile));
             }
         }
@@ -110,22 +118,22 @@ public static class JsonDiff
         return false;
     }
 
-    /// <summary>Ordered path → value map (key, headers, then value leaves).</summary>
-    private static Dictionary<string, string?> Fields(KafkaMessage message)
+    /// <summary>Ordered path → value map (key, headers, then value leaves). Only JSON leaves have a type.</summary>
+    private static Dictionary<string, (string? Value, JsonLeafType? Type)> Fields(KafkaMessage message)
     {
-        var fields = new Dictionary<string, string?>(StringComparer.Ordinal);
-        if (message.Key is not null) fields["key"] = message.Key;
+        var fields = new Dictionary<string, (string? Value, JsonLeafType? Type)>(StringComparer.Ordinal);
+        if (message.Key is not null) fields["key"] = (message.Key, null);
         foreach (var (name, value) in message.Headers.OrderBy(h => h.Key, StringComparer.Ordinal))
         {
-            fields[JsonFlattener.Child("headers", name)] = value;
+            fields[JsonFlattener.Child("headers", name)] = (value, null);
         }
         if (JsonFlattener.TryFlatten(message.Value, out var leaves))
         {
-            foreach (var leaf in leaves) fields[leaf.Path] = leaf.Value;
+            foreach (var leaf in leaves) fields[leaf.Path] = (leaf.Value, leaf.Type);
         }
         else
         {
-            fields["value"] = message.IsTombstone ? null : message.Value ?? $"<binary, {message.RawValue!.Length} bytes>";
+            fields["value"] = (message.IsTombstone ? null : message.Value ?? $"<binary, {message.RawValue!.Length} bytes>", null);
         }
         return fields;
     }

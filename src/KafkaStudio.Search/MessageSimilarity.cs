@@ -64,9 +64,6 @@ public static class MessageSimilarity
     /// <summary>Value pairs at least this similar earn partial credit in content scoring.</summary>
     public const double PartialCreditThreshold = 0.75;
 
-    public static double Score(MessageFingerprint reference, MessageFingerprint candidate, SimilarityMode mode) =>
-        mode == SimilarityMode.Shape ? ShapeScore(reference, candidate) : ContentScore(reference, candidate, out _);
-
     public static double ShapeScore(MessageFingerprint a, MessageFingerprint b)
     {
         if (!a.IsJson || !b.IsJson) return 0;

@@ -20,7 +20,7 @@ public sealed class ConsumerViewModel : ObservableObject
 
     private readonly AppState _state;
     private CancellationTokenSource? _watchCts;
-    private CancellationTokenSource? _topicNamesCts;
+    private readonly TopicListLoader _topicNames;
     private readonly ConcurrentQueue<KafkaMessage> _incoming = new();
     private int _flushScheduled;
     private int _watchGeneration;
@@ -151,6 +151,7 @@ public sealed class ConsumerViewModel : ObservableObject
     public ConsumerViewModel(AppState state)
     {
         _state = state;
+        _topicNames = new TopicListLoader(state);
         _state.ConnectionsChanged += RefreshConnectionNames;
         _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicNamesAsync(); };
         StartCommand = new RelayCommand(Start, () => !IsWatching && SelectedConnection is not null && !string.IsNullOrWhiteSpace(Topic));
@@ -162,42 +163,15 @@ public sealed class ConsumerViewModel : ObservableObject
         RefreshConnectionNames();
     }
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection))
-        {
-            if (IsWatching) Stop();
-            SelectedConnection = null;
-        }
-        if (SelectedConnection is null && ConnectionNames.Count == 1) SelectedConnection = ConnectionNames[0];
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection);
 
     private async Task RefreshTopicNamesAsync()
     {
-        var old = _topicNamesCts;
-        old?.Cancel();
-        old?.Dispose();
-        var cts = new CancellationTokenSource();
-        _topicNamesCts = cts;
-
         TopicNames.Clear();
-        if (SelectedConnection is null || !_state.Connections.TryGetValue(SelectedConnection, out var gateway)) return;
-
-        try
-        {
-            var names = await gateway.ListTopicsAsync(cts.Token).ConfigureAwait(true);
-            if (cts.IsCancellationRequested) return;
-            foreach (var name in names) TopicNames.Add(name);
-        }
-        catch (OperationCanceledException)
-        {
-            // superseded by a newer connection selection - ignore.
-        }
-        catch (Exception ex)
-        {
-            if (!cts.IsCancellationRequested) StatusMessage = $"Failed to load topic names: {ex.Message}";
-        }
+        if (await _topicNames.LoadAsync(SelectedConnection).ConfigureAwait(true) is not { } topics) return;
+        foreach (var name in topics.Names) TopicNames.Add(name);
+        if (topics.Error is not null) StatusMessage = $"Failed to load topic names: {topics.Error}";
     }
 
     private void Start()

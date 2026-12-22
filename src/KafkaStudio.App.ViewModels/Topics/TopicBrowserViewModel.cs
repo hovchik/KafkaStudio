@@ -79,7 +79,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
     public const int MaxGlobalSearchHits = 5_000;
 
     private readonly AppState _state;
-    private CancellationTokenSource? _topicsLoadCts;
+    private readonly TopicListLoader _topicsLoader;
     private CancellationTokenSource? _messagesLoadCts;
     private CancellationTokenSource? _globalSearchCts;
     private readonly List<TopicRowViewModel> _allTopics = new();
@@ -605,6 +605,7 @@ public sealed class TopicBrowserViewModel : ObservableObject
     public TopicBrowserViewModel(AppState state)
     {
         _state = state;
+        _topicsLoader = new TopicListLoader(state);
         _state.ConnectionsChanged += RefreshConnectionNames;
         _state.TopicsChanged += c => { if (c == SelectedConnection) _ = RefreshTopicsAsync(); };
         Actions = new MessageActions(state, () => SelectedConnection, s => StatusMessage = s);
@@ -680,18 +681,8 @@ public sealed class TopicBrowserViewModel : ObservableObject
         name.Length is > 0 and <= 249 && name is not "." and not ".." &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
-    private void RefreshConnectionNames()
-    {
-        CollectionSync.SyncSorted(ConnectionNames, _state.Connections.Keys);
-        if (SelectedConnection is not null && !ConnectionNames.Contains(SelectedConnection))
-        {
-            SelectedConnection = null;
-        }
-        if (SelectedConnection is null && ConnectionNames.Count == 1)
-        {
-            SelectedConnection = ConnectionNames[0];
-        }
-    }
+    private void RefreshConnectionNames() =>
+        SelectedConnection = CollectionSync.SyncConnections(ConnectionNames, _state, SelectedConnection);
 
     // ------------------------------------------------------------------ saved filters & sets ----
 
@@ -851,49 +842,31 @@ public sealed class TopicBrowserViewModel : ObservableObject
 
     private async Task RefreshTopicsAsync()
     {
-        var old = _topicsLoadCts;
-        old?.Cancel();
-        old?.Dispose();
-        var cts = new CancellationTokenSource();
-        _topicsLoadCts = cts;
-
-        if (SelectedConnection is null || !_state.Connections.TryGetValue(SelectedConnection, out var gateway))
+        if (SelectedConnection is not null && _state.Connections.ContainsKey(SelectedConnection)) StatusMessage = "Loading topics...";
+        IsLoadingTopics = true;
+        if (await _topicsLoader.LoadAsync(SelectedConnection).ConfigureAwait(true) is not { } topics) return;
+        IsLoadingTopics = false;
+        if (!topics.Connected)
         {
             _allTopics.Clear();
             Topics.Clear();
-            IsLoadingTopics = false;
+            return;
+        }
+        if (topics.Error is not null)
+        {
+            StatusMessage = $"Failed to load topics: {topics.Error}";
             return;
         }
 
-        StatusMessage = "Loading topics...";
-        IsLoadingTopics = true;
-        try
+        // Keep row objects (and their fetched counts) for topics that still exist.
+        var existing = _allTopics.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        _allTopics.Clear();
+        foreach (var name in topics.Names)
         {
-            var names = await gateway.ListTopicsAsync(cts.Token).ConfigureAwait(true);
-            if (cts.IsCancellationRequested) return;
-
-            // Keep row objects (and their fetched counts) for topics that still exist.
-            var existing = _allTopics.ToDictionary(t => t.Name, StringComparer.Ordinal);
-            _allTopics.Clear();
-            foreach (var name in names)
-            {
-                _allTopics.Add(existing.TryGetValue(name, out var row) ? row : new TopicRowViewModel { Name = name });
-            }
-            ApplyTopicFilter();
-            StatusMessage = _allTopics.Count == 0 ? "No topics found." : $"{_allTopics.Count} topic(s).";
+            _allTopics.Add(existing.TryGetValue(name, out var row) ? row : new TopicRowViewModel { Name = name });
         }
-        catch (OperationCanceledException)
-        {
-            // superseded by a newer connection selection - ignore.
-        }
-        catch (Exception ex)
-        {
-            if (!cts.IsCancellationRequested) StatusMessage = $"Failed to load topics: {ex.Message}";
-        }
-        finally
-        {
-            if (ReferenceEquals(_topicsLoadCts, cts)) IsLoadingTopics = false;
-        }
+        ApplyTopicFilter();
+        StatusMessage = _allTopics.Count == 0 ? "No topics found." : $"{_allTopics.Count} topic(s).";
     }
 
     private async Task CreateTopicAsync()

@@ -10,6 +10,7 @@
     <Project Path="src/KafkaStudio.Search/KafkaStudio.Search.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/KafkaStudio.Kafka.Tests/KafkaStudio.Kafka.Tests.csproj" />
     <Project Path="tests/KafkaStudio.Tests/KafkaStudio.Tests.csproj" />
   </Folder>
 </Solution>

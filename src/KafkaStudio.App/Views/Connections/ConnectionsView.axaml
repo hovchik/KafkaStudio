@@ -27,6 +27,15 @@
           <TextBlock Classes="emptyTitle" Text="No connections yet" />
           <TextBlock Classes="emptyHint" Text="Add a real cluster below, or a demo (in-memory) connection to try KafkaStudio without a broker." />
         </StackPanel>
+        <Border Classes="callout" IsVisible="{Binding HasPendingRemove}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding RemoveConfirmText}" TextWrapping="Wrap" FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Button Classes="danger" Content="Remove" Command="{Binding ConfirmRemoveCommand}" />
+              <Button Content="Cancel" Command="{Binding CancelRemoveCommand}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
         <ItemsControl Name="ConnectionsList" ItemsSource="{Binding Connections}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ConnectionRowViewModel">

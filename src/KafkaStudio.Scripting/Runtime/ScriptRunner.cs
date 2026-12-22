@@ -285,27 +285,17 @@ public sealed class ScriptRunner
 
         var handle = await GetOrStartWatchAsync(topic, ctx, ct).ConfigureAwait(false);
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(a.Duration.ToTimeSpan());
-
-        var inspected = 0;
-        try
+        KafkaMessage? found = null;
+        var inspected = await handle.ReadAsync(a.Duration.ToTimeSpan(), Matching(a.Conditions, ctx), message =>
         {
-            await foreach (var message in handle.Reader.ReadAllAsync(timeoutCts.Token).ConfigureAwait(false))
-            {
-                inspected++;
-                if (ConditionEvaluator.Matches(message, a.Conditions, s => Render(s, ctx)))
-                {
-                    ctx.LastMessage = message;
-                    return $"received matching message on '{topic}' at partition {message.Partition}, offset {message.Offset}";
-                }
-            }
+            found = message;
+            return false;
+        }, ct).ConfigureAwait(false);
 
-            // The subscription ended on its own (e.g. the topic's consumer was closed) - fall through.
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        if (found is not null)
         {
-            // fall through to the failure below
+            ctx.LastMessage = found;
+            return $"received matching message on '{topic}' at partition {found.Partition}, offset {found.Offset}";
         }
 
         var conditionText = a.Conditions.Count == 0 ? "" : " matching the given conditions";
@@ -335,37 +325,17 @@ public sealed class ScriptRunner
         return handle;
     }
 
-    /// <summary>Reads messages from a watch until <paramref name="window"/> elapses or
-    /// <paramref name="onMessage"/> returns false. Returns false when stopped early.</summary>
-    private static async Task<bool> ReadWindowAsync(WatchHandle handle, TimeSpan window, Func<KafkaMessage, bool> onMessage, CancellationToken ct)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(window);
-        try
-        {
-            await foreach (var message in handle.Reader.ReadAllAsync(timeoutCts.Token).ConfigureAwait(false))
-            {
-                if (!onMessage(message)) return false;
-            }
-        }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            // window over
-        }
-        return true;
-    }
+    private Func<KafkaMessage, bool> Matching(IReadOnlyList<Condition> conditions, ScenarioContext ctx) =>
+        message => ConditionEvaluator.Matches(message, conditions, s => Render(s, ctx));
 
     private async Task<string> ExecuteExpectNoMessage(ExpectNoMessageAction a, ScenarioContext ctx, CancellationToken ct)
     {
         var topic = RenderTopic(a.Topic, ctx);
         var handle = await GetOrStartWatchAsync(topic, ctx, ct).ConfigureAwait(false);
 
-        var inspected = 0;
         KafkaMessage? offending = null;
-        await ReadWindowAsync(handle, a.Duration.ToTimeSpan(), message =>
+        var inspected = await handle.ReadAsync(a.Duration.ToTimeSpan(), Matching(a.Conditions, ctx), message =>
         {
-            inspected++;
-            if (!ConditionEvaluator.Matches(message, a.Conditions, s => Render(s, ctx))) return true;
             offending = message;
             return false;
         }, ct).ConfigureAwait(false);
@@ -389,11 +359,8 @@ public sealed class ScriptRunner
         var handle = await GetOrStartWatchAsync(topic, ctx, ct).ConfigureAwait(false);
 
         var matched = 0;
-        var inspected = 0;
-        await ReadWindowAsync(handle, a.Duration.ToTimeSpan(), message =>
+        var inspected = await handle.ReadAsync(a.Duration.ToTimeSpan(), Matching(a.Conditions, ctx), message =>
         {
-            inspected++;
-            if (!ConditionEvaluator.Matches(message, a.Conditions, s => Render(s, ctx))) return true;
             matched++;
             ctx.LastMessage = message;
             return a.Mode switch
