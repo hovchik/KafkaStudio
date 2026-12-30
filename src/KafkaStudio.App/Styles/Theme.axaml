@@ -104,6 +104,12 @@
     <Setter Property="SelectionBrush" Value="{DynamicResource SelectionBrush}" />
     <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}" />
   </Style>
+  <!-- Fluent draws placeholders as half-opacity text and ignores the placeholder token. The template
+       sets that opacity, which only a pseudo-class selector outranks. -->
+  <Style Selector="TextBox:empty:not(:disabled) /template/ TextBlock#PART_Watermark">
+    <Setter Property="Foreground" Value="{DynamicResource TextControlPlaceholderForeground}" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
   <Style Selector="TextBox[AcceptsReturn=True]">
     <Setter Property="VerticalContentAlignment" Value="Top" />
   </Style>
