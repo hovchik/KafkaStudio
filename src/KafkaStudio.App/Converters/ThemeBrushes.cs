@@ -13,14 +13,29 @@ internal static class ThemeBrushes
 {
     private static readonly IBrush Fallback = new SolidColorBrush(Color.Parse("#808A94A8"));
 
+    // One live brush per key: a converter only runs when its binding changes, so brushes already handed
+    // out are recolored in place when the theme switches. UI thread only.
+    private static readonly Dictionary<string, SolidColorBrush> Live = new();
+
     public static IBrush Get(string key)
     {
-        if (Application.Current is { } app)
-        {
-            var variant = app.ActualThemeVariant ?? ThemeVariant.Dark;
-            if (app.TryGetResource(key, variant, out var value) && value is IBrush brush) return brush;
-        }
+        if (Live.TryGetValue(key, out var live)) return live;
+        if (Application.Current is not { } app || Lookup(app, key) is not { } color) return Fallback;
 
-        return Fallback;
+        if (Live.Count == 0) app.ActualThemeVariantChanged += (_, _) => Recolor(app);
+        return Live[key] = new SolidColorBrush(color);
     }
+
+    private static void Recolor(Application app)
+    {
+        foreach (var (key, brush) in Live)
+        {
+            if (Lookup(app, key) is { } color) brush.Color = color;
+        }
+    }
+
+    private static Color? Lookup(Application app, string key) =>
+        app.TryGetResource(key, app.ActualThemeVariant ?? ThemeVariant.Dark, out var value) && value is ISolidColorBrush brush
+            ? brush.Color
+            : null;
 }
